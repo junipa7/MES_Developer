@@ -145,4 +145,34 @@ class AlarmBulkSaveRequest(BaseModel):
     rows: list[AlarmSaveRequest]
 
 
+# ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------
+class MaterialInventorySaveRequest(BaseModel):
+    WhereHouse: str = Field(..., min_length=1, max_length=50)
+    Material: str = Field(..., min_length=1, max_length=50)
+    Status: str = Field(..., min_length=1, max_length=50)
+    Qty: int = Field(...)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class MaterialInventoryBulkSaveRequest(BaseModel):
+    rows: list[MaterialInventorySaveRequest]
+
+
+# ---------- 관리번호별 BOM (dbo.BillOfMaterial) ----------
+class BomSaveRequest(BaseModel):
+    Management: str = Field(..., min_length=1, max_length=50)
+    Seq: int = Field(..., ge=1, le=32767)
+    Level: int = Field(1, ge=1, le=32767)
+    Parents: str = Field(..., min_length=1, max_length=50)
+    Material: str = Field(..., min_length=1, max_length=50)
+    Process: int = Field(0, ge=0, le=32767)
+    Qty: int = Field(1, ge=0, le=32767)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class BomBulkSaveRequest(BaseModel):
+    rows: list[BomSaveRequest]
+
+
+
 

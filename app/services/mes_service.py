@@ -34,6 +34,7 @@ from app.models.mes_models import (
 )
 from app.schemas.mes_schemas import (
     AlarmSaveRequest,
+    BomSaveRequest,
     DefectSaveRequest,
     FactorySaveRequest,
     InputPlanSaveRequest,
@@ -44,6 +45,7 @@ from app.schemas.mes_schemas import (
     MachineReleaseRequest,
     MachineStopRequest,
     ManagementSaveRequest,
+    MaterialInventorySaveRequest,
     ProcessSaveRequest,
     SpecResultSaveRequest,
 )
@@ -1156,6 +1158,271 @@ def delete_alarm(db: Session, alarm_code: str) -> dict:
     return {"ok": True, "Alarm": alarm_code, "message": f"알람코드 {alarm_code} 삭제 완료"}
 
 
+# ---------- 창고별 자재재고(dbo.MaterialInventory) 관리 ----------
+def list_inventory(db: Session, where_house: str = "전체") -> list[dict]:
+    wh_val = (where_house or "전체").strip() or "전체"
+    materials = {m.Material: m for m in db.query(Material).all()}
+    whs = {w.WhereHouse: w for w in db.query(WhereHouse).all()}
+    q = db.query(MaterialInventory)
+    if wh_val != "전체":
+        q = q.filter(MaterialInventory.WhereHouse == wh_val)
+    rows = q.order_by(
+        MaterialInventory.WhereHouse.asc(),
+        MaterialInventory.Material.asc(),
+        MaterialInventory.Status.asc(),
+    ).all()
+    return [
+        {
+            "WhereHouse": r.WhereHouse,
+            "WhereHouseName": whs[r.WhereHouse].Name if r.WhereHouse in whs else r.WhereHouse,
+            "WhereHouseType": whs[r.WhereHouse].Type if r.WhereHouse in whs else "",
+            "Material": r.Material,
+            "MaterialName": materials[r.Material].Name if r.Material in materials else r.Material,
+            "Status": r.Status,
+            "Qty": r.Qty,
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+            "EventUser": r.EventUser,
+        }
+        for r in rows
+    ]
+
+
+def save_inventory(db: Session, payload: MaterialInventorySaveRequest) -> dict:
+    wh = payload.WhereHouse.strip()
+    mat = payload.Material.strip()
+    status = payload.Status.strip()
+    user = payload.EventUser.strip() or "SYSTEM"
+
+    if not db.query(WhereHouse).filter(WhereHouse.WhereHouse == wh).first():
+        raise HTTPException(status_code=400, detail=f"존재하지 않는 창고코드입니다. [WhereHouse = {wh}]")
+    if not db.query(Material).filter(Material.Material == mat).first():
+        raise HTTPException(status_code=400, detail=f"존재하지 않는 자재코드입니다. [Material = {mat}]")
+    if not db.query(Code).filter(Code.KeyID == "MaterialInventory.Status", Code.Name == status).first():
+        raise HTTPException(status_code=400, detail=f"유효하지 않은 재고 상태입니다. [Status = {status}]")
+
+    now = datetime.now()
+    existing = (
+        db.query(MaterialInventory)
+        .filter(
+            MaterialInventory.WhereHouse == wh,
+            MaterialInventory.Material == mat,
+            MaterialInventory.Status == status,
+        )
+        .first()
+    )
+    if existing:
+        existing.Qty = payload.Qty
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(MaterialInventory(
+            WhereHouse=wh,
+            Material=mat,
+            Status=status,
+            Qty=payload.Qty,
+            EventTime=now,
+            EventUser=user,
+        ))
+    db.commit()
+    return {
+        "ok": True,
+        "WhereHouse": wh,
+        "Material": mat,
+        "Status": status,
+        "Qty": payload.Qty,
+        "message": f"자재재고 저장 완료 ({wh} / {mat} / {status} = {payload.Qty})",
+    }
+
+
+def delete_inventory(db: Session, where_house: str, material: str, status: str) -> dict:
+    existing = (
+        db.query(MaterialInventory)
+        .filter(
+            MaterialInventory.WhereHouse == where_house,
+            MaterialInventory.Material == material,
+            MaterialInventory.Status == status,
+        )
+        .first()
+    )
+    if not existing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"삭제할 자재재고가 없습니다. [{where_house} / {material} / {status}]",
+        )
+    db.delete(existing)
+    db.commit()
+    return {
+        "ok": True,
+        "WhereHouse": where_house,
+        "Material": material,
+        "Status": status,
+        "message": f"자재재고 삭제 완료 ({where_house} / {material} / {status})",
+    }
+
+
+# ---------- 관리번호별 BOM(dbo.BillOfMaterial) 관리 ----------
+def list_bom(db: Session, management: str = "전체") -> list[dict]:
+    mgmt_val = (management or "전체").strip() or "전체"
+    materials = {m.Material: m for m in db.query(Material).all()}
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+
+    if _is_mssql() and mgmt_val != "전체":
+        rows = db.execute(
+            text("EXEC dbo.BillOfMaterial_Treeview :Management"),
+            {"Management": mgmt_val},
+        ).mappings().all()
+        return [
+            {
+                "Management": r["Management"],
+                "Seq": r["Seq"],
+                "Level": r["Level"],
+                "Parents": r["Parents"],
+                "Material": r["Material"],
+                "MaterialName": r.get("Name") or (materials[r["Material"]].Name if r["Material"] in materials else r["Material"]),
+                "MaterialType": r.get("Type") or "",
+                "Process": r["Process"],
+                "ProcessName": r.get("ProcName") or ("-" if r["Process"] == 0 else str(r["Process"])),
+                "Qty": r["Qty"],
+                "EventTime": r["EventTime"].isoformat() if r.get("EventTime") else None,
+                "EventUser": r.get("EventUser", ""),
+            }
+            for r in rows
+        ]
+
+    q = db.query(BillOfMaterial)
+    if mgmt_val != "전체":
+        q = q.filter(BillOfMaterial.Management == mgmt_val)
+    rows = q.order_by(
+        BillOfMaterial.Management.asc(),
+        BillOfMaterial.Level.asc(),
+        BillOfMaterial.Seq.asc(),
+    ).all()
+    return [
+        {
+            "Management": r.Management,
+            "Seq": r.Seq,
+            "Level": r.Level,
+            "Parents": r.Parents,
+            "Material": r.Material,
+            "MaterialName": materials[r.Material].Name if r.Material in materials else r.Material,
+            "MaterialType": materials[r.Material].Type if r.Material in materials else "",
+            "Process": r.Process,
+            "ProcessName": procs.get(r.Process, "-" if r.Process == 0 else str(r.Process)),
+            "Qty": r.Qty,
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+            "EventUser": r.EventUser,
+        }
+        for r in rows
+    ]
+
+
+def save_bom(db: Session, payload: BomSaveRequest) -> dict:
+    mgmt = payload.Management.strip()
+    parents = payload.Parents.strip()
+    mat = payload.Material.strip()
+    user = payload.EventUser.strip() or "SYSTEM"
+
+    mat_row = db.query(Material).filter(Material.Material == mat).first()
+    proc_row = db.query(Process).filter(Process.Process == payload.Process).first() if payload.Process else None
+
+    if _is_mssql():
+        _exec_sp(
+            db,
+            """EXEC dbo.BillOfMaterial_Save
+                :Management, :Seq, :Level, :Parents, :Material,
+                :Name, :Type, :Process, :ProcName, :Qty,
+                :EventTime, :EventUser""",
+            {
+                "Management": mgmt,
+                "Seq": payload.Seq,
+                "Level": payload.Level,
+                "Parents": parents,
+                "Material": mat,
+                "Name": mat_row.Name if mat_row else "",
+                "Type": mat_row.Type if mat_row else "",
+                "Process": payload.Process,
+                "ProcName": proc_row.Name if proc_row else "",
+                "Qty": payload.Qty,
+                "EventTime": datetime.now(),
+                "EventUser": user,
+            },
+        )
+        return {
+            "ok": True,
+            "Management": mgmt,
+            "Seq": payload.Seq,
+            "message": f"BOM 저장 완료 ({mgmt} / Seq={payload.Seq})",
+        }
+
+    now = datetime.now()
+    existing = (
+        db.query(BillOfMaterial)
+        .filter(BillOfMaterial.Management == mgmt, BillOfMaterial.Seq == payload.Seq)
+        .first()
+    )
+    if existing:
+        existing.Level = payload.Level
+        existing.Parents = parents
+        existing.Material = mat
+        existing.Process = payload.Process
+        existing.Qty = payload.Qty
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(BillOfMaterial(
+            Management=mgmt,
+            Seq=payload.Seq,
+            Level=payload.Level,
+            Parents=parents,
+            Material=mat,
+            Process=payload.Process,
+            Qty=payload.Qty,
+            EventTime=now,
+            EventUser=user,
+        ))
+    db.commit()
+    return {
+        "ok": True,
+        "Management": mgmt,
+        "Seq": payload.Seq,
+        "message": f"BOM 저장 완료 ({mgmt} / Seq={payload.Seq})",
+    }
+
+
+def delete_bom(db: Session, management: str, seq: int) -> dict:
+    if _is_mssql():
+        _exec_sp(
+            db,
+            "EXEC dbo.BillOfMaterial_Delete :Management, :Seq",
+            {"Management": management, "Seq": seq},
+        )
+        return {
+            "ok": True,
+            "Management": management,
+            "Seq": seq,
+            "message": f"BOM 삭제 완료 ({management} / Seq={seq})",
+        }
+
+    existing = (
+        db.query(BillOfMaterial)
+        .filter(BillOfMaterial.Management == management, BillOfMaterial.Seq == seq)
+        .first()
+    )
+    if not existing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"BillOfMaterial_Delete : 삭제 에러 발생[Management={management}, Seq={seq}]",
+        )
+    db.delete(existing)
+    db.commit()
+    return {
+        "ok": True,
+        "Management": management,
+        "Seq": seq,
+        "message": f"BOM 삭제 완료 ({management} / Seq={seq})",
+    }
+
+
 # ---------- SQLite 데모 시드 (실제 MESDB 기준정보 반영) ----------
 def seed_sqlite_demo_data(db: Session) -> None:
     if db.query(Factory).count() > 0:
@@ -1169,6 +1436,9 @@ def seed_sqlite_demo_data(db: Session) -> None:
         Code(KeyID="Process.Type", Code=2, Name="검사공정", EventTime=now, EventUser="이승훈"),
         Code(KeyID="Process.Work", Code=1, Name="시작/완료", EventTime=now, EventUser="이승훈"),
         Code(KeyID="Process.Work", Code=2, Name="완료", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialInventory.Status", Code=1, Name="정상", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialInventory.Status", Code=2, Name="예약", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialInventory.Status", Code=3, Name="폐기", EventTime=now, EventUser="이승훈"),
     ])
     db.add_all([
         Factory(Factory=1, Name="수원1공장", EventTime=now, EventUser="이승훈"),

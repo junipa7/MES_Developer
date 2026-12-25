@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20261225-3" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261225-5" />
 </head>
 
 <body>
@@ -24,33 +24,86 @@
         <button class="nav-item active" data-view="dashboard">
           <span class="nav-dot"></span>대시보드
         </button>
-        <button class="nav-item" data-view="plans">
-          <span class="nav-dot"></span>투입계획 (InputPlan)
-        </button>
-        <button class="nav-item" data-view="lots">
-          <span class="nav-dot"></span>LOT 추적 · 공정실적
-        </button>
-        <button class="nav-item" data-view="machines">
-          <span class="nav-dot"></span>설비 모니터링 (Machine)
-        </button>
-        <button class="nav-item" data-view="material">
-          <span class="nav-dot"></span>자재재고 · BOM
-        </button>
-        <button class="nav-item" data-view="factories">
-          <span class="nav-dot"></span>공장 관리 (Factory)
-        </button>
-        <button class="nav-item" data-view="processes">
-          <span class="nav-dot"></span>공정 관리 (Process)
-        </button>
-        <button class="nav-item" data-view="managements">
-          <span class="nav-dot"></span>관리번호 (Management)
-        </button>
-        <button class="nav-item" data-view="defects">
-          <span class="nav-dot"></span>불량코드 (Defect)
-        </button>
-        <button class="nav-item" data-view="alarms">
-          <span class="nav-dot"></span>알람코드 (Alarm)
-        </button>
+
+        <!-- 대그룹: 설계 -->
+        <div class="nav-group" data-group="design">
+          <button type="button" class="nav-group-toggle" aria-expanded="true">
+            <span class="nav-group-label">설계</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist">
+            <button class="nav-item nav-sub-item" data-view="managements">
+              <span class="nav-dot"></span>관리번호 (Management)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="bom">
+              <span class="nav-dot"></span>관리번호별 BOM (BOM)
+            </button>
+          </div>
+        </div>
+
+        <!-- 대그룹: 제조 -->
+        <div class="nav-group" data-group="manufacturing">
+          <button type="button" class="nav-group-toggle" aria-expanded="true">
+            <span class="nav-group-label">제조</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist">
+            <button class="nav-item nav-sub-item" data-view="plans">
+              <span class="nav-dot"></span>투입계획 (InputPlan)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="lots">
+              <span class="nav-dot"></span>LOT 추적 · 공정실적
+            </button>
+            <button class="nav-item nav-sub-item" data-view="processes">
+              <span class="nav-dot"></span>공정 관리 (Process)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="factories">
+              <span class="nav-dot"></span>공장 관리 (Factory)
+            </button>
+          </div>
+        </div>
+
+        <!-- 대그룹: 품질 -->
+        <div class="nav-group" data-group="quality">
+          <button type="button" class="nav-group-toggle" aria-expanded="true">
+            <span class="nav-group-label">품질</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist">
+            <button class="nav-item nav-sub-item" data-view="defects">
+              <span class="nav-dot"></span>불량코드 (Defect)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="alarms">
+              <span class="nav-dot"></span>알람코드 (Alarm)
+            </button>
+          </div>
+        </div>
+
+        <!-- 대그룹: 설비 -->
+        <div class="nav-group" data-group="equipment">
+          <button type="button" class="nav-group-toggle" aria-expanded="true">
+            <span class="nav-group-label">설비</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist">
+            <button class="nav-item nav-sub-item" data-view="machines">
+              <span class="nav-dot"></span>설비 모니터링 (Machine)
+            </button>
+          </div>
+        </div>
+
+        <!-- 대그룹: 자재 -->
+        <div class="nav-group" data-group="material">
+          <button type="button" class="nav-group-toggle" aria-expanded="true">
+            <span class="nav-group-label">자재</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist">
+            <button class="nav-item nav-sub-item" data-view="inventory">
+              <span class="nav-dot"></span>창고별 자재재고 (Inventory)
+            </button>
+          </div>
+        </div>
       </nav>
 
       <div class="sidebar-footer">
@@ -280,54 +333,99 @@
           <div id="machine-grid" class="eqp-grid"></div>
         </section>
 
-        <!-- 5. 자재재고 / BOM -->
-        <section id="view-material" class="view">
-          <div class="panel-grid-2">
-            <article class="panel">
-              <div class="panel-header">
-                <h2>창고별 자재재고 (MaterialInventory)</h2>
-                <select id="inv-wh-filter">
-                  <option value="">전체 창고</option>
-                </select>
-              </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>창고</th>
-                      <th>자재코드</th>
-                      <th>자재명</th>
-                      <th>상태</th>
-                      <th>수량</th>
-                    </tr>
-                  </thead>
-                  <tbody id="inv-tbody"></tbody>
-                </table>
-              </div>
-            </article>
-
-            <article class="panel">
-              <div class="panel-header">
-                <h2>관리번호별 BOM (BillOfMaterial)</h2>
-                <select id="bom-mgmt-filter"></select>
-              </div>
-              <div class="table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Seq</th>
-                      <th>Lv</th>
-                      <th>상위코드</th>
-                      <th>자재코드</th>
-                      <th>투입공정</th>
-                      <th>소요량</th>
-                    </tr>
-                  </thead>
-                  <tbody id="bom-tbody"></tbody>
-                </table>
-              </div>
-            </article>
+        <!-- 5-1. 창고별 자재재고 (dbo.MaterialInventory Spreadsheet) -->
+        <section id="view-inventory" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="inv-wh-filter">창고 (WhereHouse)</label>
+              <select id="inv-wh-filter">
+                <option value="전체">전체</option>
+              </select>
+              <button id="btn-inv-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-inv-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-inv-save" class="btn btn-success">저장</button>
+              <button id="btn-inv-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-inv-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/inventory/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="inv-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
           </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.MaterialInventory 스프레드시트 <span id="inv-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">PK: (창고, 자재코드, 상태) · 수량을 직접 수정하고 [저장]을 누르세요</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="inv-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="inv-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="min-width: 150px;">창고 (WhereHouse)</th>
+                    <th style="min-width: 180px;">자재코드 (Material)</th>
+                    <th style="width: 110px;">상태 (Status)</th>
+                    <th style="width: 110px;">수량 (Qty)</th>
+                    <th style="width: 120px;">작업자</th>
+                    <th style="width: 150px;">수정일시</th>
+                    <th style="width: 90px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="inv-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 5-2. 관리번호별 BOM (dbo.BillOfMaterial Spreadsheet) -->
+        <section id="view-bom" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="bom-mgmt-filter">관리번호 (Management)</label>
+              <select id="bom-mgmt-filter">
+                <option value="전체">전체</option>
+              </select>
+              <button id="btn-bom-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-bom-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-bom-save" class="btn btn-success">저장</button>
+              <button id="btn-bom-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-bom-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/bom/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="bom-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.BillOfMaterial 스프레드시트 <span id="bom-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">PK: (관리번호, Seq) · SP: BillOfMaterial_Treeview / Save / Delete</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="bom-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="bom-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="min-width: 140px;">관리번호 (Management)</th>
+                    <th style="width: 75px;">Seq</th>
+                    <th style="width: 70px;">Level</th>
+                    <th style="min-width: 130px;">상위코드 (Parents)</th>
+                    <th style="min-width: 180px;">자재코드 (Material)</th>
+                    <th style="min-width: 150px;">투입공정 (Process)</th>
+                    <th style="width: 85px;">소요량 (Qty)</th>
+                    <th style="width: 110px;">작업자</th>
+                    <th style="width: 140px;">수정일시</th>
+                    <th style="width: 90px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="bom-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
         </section>
 
         <!-- 6. 공장 관리 (dbo.Factory Spreadsheet) -->
@@ -777,9 +875,9 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/js/logger.js?v=20261225-3"></script>
-  <script src="/static/js/api.js?v=20261225-3"></script>
-  <script src="/static/js/app.js?v=20261225-3"></script>
+  <script src="/static/js/logger.js?v=20261225-5"></script>
+  <script src="/static/js/api.js?v=20261225-5"></script>
+  <script src="/static/js/app.js?v=20261225-5"></script>
 </body>
 
 </html>

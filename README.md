@@ -35,7 +35,7 @@ python run.py
 - Swagger API 문서: `http://localhost:8000/docs`
 - DB 연결 점검: `http://localhost:8000/api/health`
 
-
+## 소스제어 : https://github.com/junipa7/MES_Developer
 ## Prompt
 1. UI는 html5 Application은 파이썬 DB는 mssql로 MES를 개발하기 위한 기본 프레임워크를 만들어줘
 2. database 폴더 밑에 내용을 수정했습니다. 여기에 맞추어 프로그램을 수정해 주세요
@@ -46,3 +46,4 @@ python run.py
 6. 화면의 아래쪽에 실행된 log나 에러내용이 자세하게 표시되는 이력표시창을 추가해줘
 7. 기준정보 매뉴의 관리번호/불량코드/알람코드를 새로만든 "공정 관리(Process)"매뉴처럼 각각의 매뉴로 각 테이블을 읽어서 spreadsheet 형태로 표시하고 추가, 삭제, Excel Upload 버튼을 만들어 기능을 구현
 8. 실행 이력/에러 로그 표시할때 Key가 되는 내용도 같이 표시해서 변경된 내용을 바로 알수 있도록 수정해줘.
+9. 자재재고/BOM 매뉴의 창고별 자재재고/관리번호별 BOM을 각각 "공정 관리(Process)"매뉴처럼 각각의 매뉴로 각 테이블을 읽어서 spreadsheet 형태로 표시하고 추가, 삭제, Excel Upload 버튼을 만들어 기능을 구현

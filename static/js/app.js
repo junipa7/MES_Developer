@@ -6,7 +6,8 @@ const VIEW_META = {
   plans: { title: "투입계획 관리", subtitle: "InputPlan 수립 및 LOT 생성 (dbo.InputPlan_Save / dbo.Lot_Create)" },
   lots: { title: "LOT 추적 · 공정실적", subtitle: "LOT 상태, 공정실적 처리(Lot_Process_Run), 중지/해제" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
-  material: { title: "자재재고 · BOM", subtitle: "창고별 자재재고(MaterialInventory) 및 관리번호별 BOM 조회" },
+  inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
   factories: { title: "공장 관리 (dbo.Factory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   processes: { title: "공정 관리 (dbo.Process)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Process_Select / Save / Delete)" },
   managements: { title: "관리번호 (dbo.Management)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Management_Select / Save / Delete)" },
@@ -78,6 +79,15 @@ async function switchView(viewName) {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
+  document.querySelectorAll(".nav-group").forEach((group) => {
+    const hasActive = Boolean(group.querySelector(`.nav-item[data-view="${viewName}"]`));
+    group.classList.toggle("has-active", hasActive);
+    if (hasActive) {
+      group.classList.remove("collapsed");
+      const toggle = group.querySelector(".nav-group-toggle");
+      if (toggle) toggle.setAttribute("aria-expanded", "true");
+    }
+  });
   document.querySelectorAll(".view").forEach((sec) => {
     sec.classList.toggle("active", sec.id === `view-${viewName}`);
   });
@@ -97,7 +107,8 @@ async function refreshCurrentView() {
     if (currentView === "plans") await loadPlans();
     if (currentView === "lots") await loadLots();
     if (currentView === "machines") await loadMachines();
-    if (currentView === "material") await loadMaterial();
+    if (currentView === "inventory") await loadInventorySheet();
+    if (currentView === "bom") await loadBomSheet();
     if (currentView === "factories") await loadFactorySheet();
     if (currentView === "processes") await loadProcessSheet();
     if (currentView === "managements") await loadManagementSheet();
@@ -309,44 +320,21 @@ async function releaseMachineAction(stopId, machineCode) {
   }
 }
 
-/* ---------- 5. 자재재고 / BOM ---------- */
-async function loadMaterial() {
-  const whSel = document.getElementById("inv-wh-filter");
-  const bomSel = document.getElementById("bom-mgmt-filter");
+/* ---------- 5. 창고별 자재재고 (dbo.MaterialInventory) / 관리번호별 BOM (dbo.BillOfMaterial) ---------- */
+let invWarehouseOptions = [];
+let invMaterialOptions = [];
+let invStatusOptions = [];
 
-  if (whSel.options.length <= 1) {
-    const whs = await api.getWarehouses();
-    whSel.innerHTML = `<option value="">전체 창고</option>` +
-      whs.map((w) => `<option value="${escapeHtml(w.WhereHouse)}">${escapeHtml(w.Name)} (${escapeHtml(w.WhereHouse)})</option>`).join("");
-  }
-  if (bomSel.options.length === 0) {
-    const mgmts = await api.getManagements();
-    bomSel.innerHTML = mgmts.map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`).join("");
-  }
+async function loadInventorySheet() {
+  await inventorySheet.load();
+}
 
-  const [inv, bom] = await Promise.all([api.getInventory(whSel.value), api.getBom(bomSel.value)]);
-  document.getElementById("inv-tbody").innerHTML = inv.length
-    ? inv.map((i) => `
-        <tr>
-          <td>${escapeHtml(i.WhereHouseName)}</td>
-          <td class="mono">${escapeHtml(i.Material)}</td>
-          <td>${escapeHtml(i.MaterialName)}</td>
-          <td>${badge(i.Status)}</td>
-          <td><strong>${i.Qty.toLocaleString()}</strong></td>
-        </tr>`).join("")
-    : `<tr><td colspan="5" class="empty-state">자재재고 데이터가 없습니다.</td></tr>`;
+let bomManagementOptions = [];
+let bomMaterialOptions = [];
+let bomProcessOptions = [];
 
-  document.getElementById("bom-tbody").innerHTML = bom.length
-    ? bom.map((b) => `
-        <tr>
-          <td>${b.Seq}</td>
-          <td>${b.Level}</td>
-          <td class="mono">${escapeHtml(b.Parents)}</td>
-          <td class="mono">${escapeHtml(b.Material)}</td>
-          <td>${escapeHtml(b.ProcessName)}</td>
-          <td>${b.Qty}</td>
-        </tr>`).join("")
-    : `<tr><td colspan="6" class="empty-state">BOM 데이터가 없습니다.</td></tr>`;
+async function loadBomSheet() {
+  await bomSheet.load();
 }
 
 /* ---------- 6. 공장 관리 (dbo.Factory 스프레드시트) ---------- */
@@ -1194,6 +1182,220 @@ async function loadAlarmSheet() {
   await alarmSheet.load();
 }
 
+/* ---------- 5-1. 창고별 자재재고 시트 인스턴스 ---------- */
+const inventorySheet = createSimpleSheet({
+  label: "dbo.MaterialInventory",
+  tbodyId: "inv-sheet-tbody",
+  countId: "inv-row-count",
+  checkAllId: "inv-check-all",
+  filterId: "inv-wh-filter",
+  searchBtnId: "btn-inv-search",
+  addBtnId: "btn-inv-add",
+  saveBtnId: "btn-inv-save",
+  deleteBtnId: "btn-inv-delete",
+  uploadBtnId: "btn-inv-upload",
+  excelInputId: "inv-excel-input",
+  colSpan: 9,
+  emptyText: "조회된 자재재고 데이터가 없습니다.",
+  focusSelector: '[data-field="Qty"]',
+  beforeLoad: async () => {
+    const [whs, mats, statuses] = await Promise.all([
+      api.getWarehouses(),
+      api.getMaterials(),
+      api.getCodes("MaterialInventory.Status", false),
+    ]);
+    invWarehouseOptions = whs;
+    invMaterialOptions = mats;
+    invStatusOptions = statuses;
+
+    const sel = document.getElementById("inv-wh-filter");
+    const prev = sel.value || "전체";
+    sel.innerHTML =
+      `<option value="전체">전체</option>` +
+      whs.map((w) => `<option value="${escapeHtml(w.WhereHouse)}">${escapeHtml(w.WhereHouse)} · ${escapeHtml(w.Name)}</option>`).join("");
+    sel.value = Array.from(sel.options).some((o) => o.value === prev) ? prev : "전체";
+  },
+  fetchRows: () => api.getInventory(document.getElementById("inv-wh-filter").value || "전체"),
+  parseField: (field, val) => (field === "Qty" ? Number(val) : val),
+  makeNewRow: () => {
+    const filterWh = document.getElementById("inv-wh-filter").value;
+    return {
+      WhereHouse: filterWh && filterWh !== "전체" ? filterWh : (invWarehouseOptions[0]?.WhereHouse || ""),
+      Material: invMaterialOptions[0]?.Material || "",
+      Status: invStatusOptions[0]?.Name || "정상",
+      Qty: 0,
+      EventUser: "SYSTEM",
+      EventTime: null,
+    };
+  },
+  renderCells: (row, idx) => {
+    const whOpts = invWarehouseOptions
+      .map((w) => `<option value="${escapeHtml(w.WhereHouse)}" ${row.WhereHouse === w.WhereHouse ? "selected" : ""}>${escapeHtml(w.WhereHouse)} · ${escapeHtml(w.Name)}</option>`)
+      .join("");
+    const matOpts = invMaterialOptions
+      .map((m) => `<option value="${escapeHtml(m.Material)}" ${row.Material === m.Material ? "selected" : ""}>${escapeHtml(m.Material)} · ${escapeHtml(m.Name)}</option>`)
+      .join("");
+    const statusOpts = invStatusOptions
+      .map((s) => `<option value="${escapeHtml(s.Name)}" ${row.Status === s.Name ? "selected" : ""}>${escapeHtml(s.Name)}</option>`)
+      .join("");
+
+    if (row._isNew) {
+      return `
+        <td><select class="sheet-cell-select" data-idx="${idx}" data-field="WhereHouse">${whOpts}</select></td>
+        <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Material">${matOpts}</select></td>
+        <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Status">${statusOpts}</select></td>
+        <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+        <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+    }
+    return `
+      <td class="sheet-cell-readonly mono">${escapeHtml(row.WhereHouse)} (${escapeHtml(row.WhereHouseName || "")})</td>
+      <td class="sheet-cell-readonly mono">${escapeHtml(row.Material)} (${escapeHtml(row.MaterialName || "")})</td>
+      <td class="sheet-cell-readonly">${escapeHtml(row.Status)}</td>
+      <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
+  validateAndBuild: (r) => {
+    const wh = String(r.WhereHouse || "").trim();
+    const mat = String(r.Material || "").trim();
+    const status = String(r.Status || "").trim();
+    const qty = Number(r.Qty);
+    if (!wh) return { error: "창고(WhereHouse)를 선택하세요." };
+    if (!mat) return { error: "자재코드(Material)를 선택하세요." };
+    if (!status) return { error: "상태(Status)를 선택하세요." };
+    if (Number.isNaN(qty)) return { error: "수량(Qty)은 숫자여야 합니다." };
+    return {
+      payload: {
+        WhereHouse: wh,
+        Material: mat,
+        Status: status,
+        Qty: Math.trunc(qty),
+        EventUser: String(r.EventUser || "SYSTEM").trim() || "SYSTEM",
+      },
+    };
+  },
+  saveBulk: (payloadRows) => api.saveInventoryBulk(payloadRows),
+  deleteRow: (row) => api.deleteInventory(row.WhereHouse, row.Material, row.Status),
+  uploadExcel: (file) => api.uploadInventoryExcel(file, "SYSTEM"),
+});
+
+/* ---------- 5-2. 관리번호별 BOM 시트 인스턴스 ---------- */
+const bomSheet = createSimpleSheet({
+  label: "dbo.BillOfMaterial",
+  tbodyId: "bom-sheet-tbody",
+  countId: "bom-row-count",
+  checkAllId: "bom-check-all",
+  filterId: "bom-mgmt-filter",
+  searchBtnId: "btn-bom-search",
+  addBtnId: "btn-bom-add",
+  saveBtnId: "btn-bom-save",
+  deleteBtnId: "btn-bom-delete",
+  uploadBtnId: "btn-bom-upload",
+  excelInputId: "bom-excel-input",
+  colSpan: 12,
+  emptyText: "조회된 BOM 데이터가 없습니다.",
+  focusSelector: '[data-field="Parents"]',
+  beforeLoad: async () => {
+    const [mgmts, mats, procs] = await Promise.all([
+      api.getManagements("전체"),
+      api.getMaterials(),
+      api.getProcesses("전체"),
+    ]);
+    bomManagementOptions = mgmts;
+    bomMaterialOptions = mats;
+    bomProcessOptions = procs;
+
+    const sel = document.getElementById("bom-mgmt-filter");
+    const prev = sel.value || "전체";
+    sel.innerHTML =
+      `<option value="전체">전체</option>` +
+      mgmts.map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`).join("");
+    sel.value = Array.from(sel.options).some((o) => o.value === prev) ? prev : "전체";
+  },
+  fetchRows: () => api.getBom(document.getElementById("bom-mgmt-filter").value || "전체"),
+  parseField: (field, val) => (["Seq", "Level", "Process", "Qty"].includes(field) ? Number(val) : val),
+  makeNewRow: (currentRows) => {
+    const filterMgmt = document.getElementById("bom-mgmt-filter").value;
+    const defaultMgmt =
+      filterMgmt && filterMgmt !== "전체" ? filterMgmt : (bomManagementOptions[0]?.Management || "");
+    const maxSeq = currentRows
+      .filter((r) => r.Management === defaultMgmt)
+      .reduce((m, r) => Math.max(m, Number(r.Seq) || 0), 0);
+    return {
+      Management: defaultMgmt,
+      Seq: maxSeq + 1,
+      Level: 1,
+      Parents: defaultMgmt,
+      Material: bomMaterialOptions[0]?.Material || defaultMgmt,
+      Process: 0,
+      Qty: 1,
+      EventUser: "SYSTEM",
+      EventTime: null,
+    };
+  },
+  renderCells: (row, idx) => {
+    const mgmtOpts = bomManagementOptions
+      .map((m) => `<option value="${escapeHtml(m.Management)}" ${row.Management === m.Management ? "selected" : ""}>${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
+      .join("");
+    const matExists = bomMaterialOptions.some((m) => m.Material === row.Material);
+    const matOpts =
+      (!matExists && row.Material
+        ? `<option value="${escapeHtml(row.Material)}" selected>${escapeHtml(row.Material)}</option>`
+        : "") +
+      bomMaterialOptions
+        .map((m) => `<option value="${escapeHtml(m.Material)}" ${row.Material === m.Material ? "selected" : ""}>${escapeHtml(m.Material)} · ${escapeHtml(m.Name)}</option>`)
+        .join("");
+    const procOpts =
+      `<option value="0" ${Number(row.Process) === 0 ? "selected" : ""}>0 · 없음</option>` +
+      bomProcessOptions
+        .map((p) => `<option value="${p.Process}" ${Number(row.Process) === Number(p.Process) ? "selected" : ""}>${p.Process} · ${escapeHtml(p.Name)}</option>`)
+        .join("");
+
+    const mgmtCell = row._isNew
+      ? `<td><select class="sheet-cell-select" data-idx="${idx}" data-field="Management">${mgmtOpts}</select></td>`
+      : `<td class="sheet-cell-readonly mono">${escapeHtml(row.Management)}</td>`;
+
+    return `
+      ${mgmtCell}
+      <td><input type="number" min="1" class="sheet-cell-input mono" data-idx="${idx}" data-field="Seq" value="${escapeHtml(row.Seq)}" ${row._isNew ? "" : "readonly"} /></td>
+      <td><input type="number" min="1" class="sheet-cell-input mono" data-idx="${idx}" data-field="Level" value="${escapeHtml(row.Level)}" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input mono" data-idx="${idx}" data-field="Parents" value="${escapeHtml(row.Parents)}" placeholder="상위코드" /></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Material">${matOpts}</select></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Process">${procOpts}</select></td>
+      <td><input type="number" min="0" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
+  validateAndBuild: (r) => {
+    const mgmt = String(r.Management || "").trim();
+    const seq = Number(r.Seq);
+    const level = Number(r.Level);
+    const parents = String(r.Parents || "").trim();
+    const mat = String(r.Material || "").trim();
+    const proc = Number(r.Process) || 0;
+    const qty = Number(r.Qty);
+    if (!mgmt) return { error: "관리번호(Management)를 선택하세요." };
+    if (!seq || seq < 1) return { error: "Seq는 1 이상의 숫자여야 합니다." };
+    if (!level || level < 1) return { error: "Level은 1 이상의 숫자여야 합니다." };
+    if (!parents) return { error: "상위코드(Parents)를 입력하세요." };
+    if (!mat) return { error: "자재코드(Material)를 선택하세요." };
+    if (Number.isNaN(qty) || qty < 0) return { error: "소요량(Qty)은 0 이상이어야 합니다." };
+    return {
+      payload: {
+        Management: mgmt,
+        Seq: Math.trunc(seq),
+        Level: Math.trunc(level),
+        Parents: parents,
+        Material: mat,
+        Process: Math.trunc(proc),
+        Qty: Math.trunc(qty),
+        EventUser: String(r.EventUser || "SYSTEM").trim() || "SYSTEM",
+      },
+    };
+  },
+  saveBulk: (payloadRows) => api.saveBomBulk(payloadRows),
+  deleteRow: (row) => api.deleteBom(row.Management, row.Seq),
+  uploadExcel: (file) => api.uploadBomExcel(file, "SYSTEM"),
+});
+
 /* ---------- 모달 제어 ---------- */
 function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
 function closeModal(id) { document.getElementById(id).classList.add("hidden"); }
@@ -1244,6 +1446,14 @@ function openMachineStopModal(machineCode, name) {
 
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
+  document.querySelectorAll(".nav-group-toggle").forEach((toggle) => {
+    toggle.addEventListener("click", () => {
+      const group = toggle.closest(".nav-group");
+      if (!group) return;
+      const collapsed = group.classList.toggle("collapsed");
+      toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+    });
+  });
   document.querySelectorAll(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
   document.querySelectorAll("[data-goto]").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.goto)));
   document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.close)));
@@ -1253,8 +1463,10 @@ function bindEvents() {
   document.getElementById("lot-status-filter").addEventListener("change", loadLots);
   document.getElementById("machine-factory-filter").addEventListener("change", loadMachines);
   document.getElementById("machine-status-filter").addEventListener("change", loadMachines);
-  document.getElementById("inv-wh-filter").addEventListener("change", loadMaterial);
-  document.getElementById("bom-mgmt-filter").addEventListener("change", loadMaterial);
+
+  // 창고별 자재재고 / 관리번호별 BOM 스프레드시트 이벤트 바인딩
+  inventorySheet.bind();
+  bomSheet.bind();
 
   // 공장 관리 (dbo.Factory 스프레드시트) 이벤트
   document.getElementById("btn-factory-search").addEventListener("click", loadFactorySheet);

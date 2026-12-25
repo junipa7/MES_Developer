@@ -27,12 +27,16 @@ from app.models.mes_models import (
 from app.schemas.mes_schemas import (
     AlarmBulkSaveRequest,
     AlarmSaveRequest,
+    BomBulkSaveRequest,
+    BomSaveRequest,
     DefectBulkSaveRequest,
     DefectSaveRequest,
     FactoryBulkSaveRequest,
     FactorySaveRequest,
     ManagementBulkSaveRequest,
     ManagementSaveRequest,
+    MaterialInventoryBulkSaveRequest,
+    MaterialInventorySaveRequest,
     ProcessBulkSaveRequest,
     ProcessSaveRequest,
 )
@@ -793,53 +797,173 @@ def list_warehouses(db: Session = Depends(get_db)):
     ]
 
 
+@router.get("/materials")
+def list_materials(db: Session = Depends(get_db)):
+    return [
+        {"Material": m.Material, "Name": m.Name, "Type": m.Type}
+        for m in db.query(Material).order_by(Material.Material.asc()).all()
+    ]
+
+
+# ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------
+_INV_HEADER_MAP = {
+    "wherehouse": "WhereHouse", "warehouse": "WhereHouse", "창고": "WhereHouse", "창고코드": "WhereHouse",
+    "material": "Material", "자재": "Material", "자재코드": "Material",
+    "status": "Status", "상태": "Status", "재고상태": "Status",
+    "qty": "Qty", "수량": "Qty", "재고수량": "Qty",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
 @router.get("/inventory")
 def list_inventory(
-    where_house: Optional[str] = Query(None),
+    where_house: str = Query("전체", description="전체 또는 특정 창고코드"),
     db: Session = Depends(get_db),
 ):
-    materials = {m.Material: m.Name for m in db.query(Material).all()}
-    whs = {w.WhereHouse: w.Name for w in db.query(WhereHouse).all()}
-    q = db.query(MaterialInventory)
-    if where_house:
-        q = q.filter(MaterialInventory.WhereHouse == where_house)
-    rows = q.order_by(MaterialInventory.WhereHouse.asc(), MaterialInventory.Material.asc()).all()
-    return [
-        {
-            "WhereHouse": r.WhereHouse,
-            "WhereHouseName": whs.get(r.WhereHouse, r.WhereHouse),
-            "Material": r.Material,
-            "MaterialName": materials.get(r.Material, r.Material),
-            "Status": r.Status,
-            "Qty": r.Qty,
-            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
-        }
-        for r in rows
-    ]
+    return mes_service.list_inventory(db, where_house=where_house)
+
+
+@router.post("/inventory")
+def save_inventory(payload: MaterialInventorySaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_inventory(db, payload)
+
+
+@router.post("/inventory/bulk")
+def save_inventory_bulk(payload: MaterialInventoryBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_inventory(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "WhereHouse": row.WhereHouse, "Material": row.Material, "Status": row.Status, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "WhereHouse": row.WhereHouse, "Material": row.Material, "Status": row.Status, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/inventory/excel-template")
+def download_inventory_template():
+    headers = ["WhereHouse", "Material", "Status", "Qty", "EventUser"]
+    sample = ["W00", "MEM0001", "정상", 100, "SYSTEM"]
+    return _build_excel_template("MaterialInventory", "inventory_template", headers, sample)
+
+
+@router.post("/inventory/excel-upload")
+async def upload_inventory_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    parsed_rows = _parse_upload_rows(file.filename or "", raw, _INV_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            qty_raw = _cell_str(row, "Qty", "0")
+            payload = MaterialInventorySaveRequest(
+                WhereHouse=_cell_str(row, "WhereHouse"),
+                Material=_cell_str(row, "Material"),
+                Status=_cell_str(row, "Status", "정상") or "정상",
+                Qty=int(float(qty_raw)),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_inventory(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/inventory/{where_house}/{material}/{status}")
+def delete_inventory(where_house: str, material: str, status: str, db: Session = Depends(get_db)):
+    return mes_service.delete_inventory(db, where_house=where_house, material=material, status=status)
+
+
+# ---------- 관리번호별 BOM (dbo.BillOfMaterial) ----------
+_BOM_HEADER_MAP = {
+    "management": "Management", "관리번호": "Management",
+    "seq": "Seq", "순번": "Seq",
+    "level": "Level", "레벨": "Level", "lv": "Level",
+    "parents": "Parents", "parent": "Parents", "상위": "Parents", "상위코드": "Parents", "모품목": "Parents",
+    "material": "Material", "자재": "Material", "자재코드": "Material", "자품목": "Material",
+    "process": "Process", "공정": "Process", "공정코드": "Process",
+    "qty": "Qty", "소요량": "Qty", "수량": "Qty",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
 
 
 @router.get("/bom")
 def list_bom(
-    management: Optional[str] = Query(None),
+    management: str = Query("전체", description="전체 또는 특정 관리번호"),
     db: Session = Depends(get_db),
 ):
-    materials = {m.Material: m.Name for m in db.query(Material).all()}
-    procs = {p.Process: p.Name for p in db.query(Process).all()}
-    q = db.query(BillOfMaterial)
-    if management:
-        q = q.filter(BillOfMaterial.Management == management)
-    rows = q.order_by(BillOfMaterial.Management.asc(), BillOfMaterial.Seq.asc()).all()
-    return [
-        {
-            "Management": r.Management,
-            "Seq": r.Seq,
-            "Level": r.Level,
-            "Parents": r.Parents,
-            "Material": r.Material,
-            "MaterialName": materials.get(r.Material, r.Material),
-            "Process": r.Process,
-            "ProcessName": procs.get(r.Process, "-" if r.Process == 0 else str(r.Process)),
-            "Qty": r.Qty,
-        }
-        for r in rows
-    ]
+    return mes_service.list_bom(db, management=management)
+
+
+@router.post("/bom")
+def save_bom(payload: BomSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_bom(db, payload)
+
+
+@router.post("/bom/bulk")
+def save_bom_bulk(payload: BomBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_bom(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Management": row.Management, "Seq": row.Seq, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Management": row.Management, "Seq": row.Seq, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/bom/excel-template")
+def download_bom_template():
+    headers = ["Management", "Seq", "Level", "Parents", "Material", "Process", "Qty", "EventUser"]
+    sample = ["HP0001", 99, 3, "ASSY0001", "MEM0001", 10, 1, "SYSTEM"]
+    return _build_excel_template("BillOfMaterial", "bom_template", headers, sample)
+
+
+@router.post("/bom/excel-upload")
+async def upload_bom_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    parsed_rows = _parse_upload_rows(file.filename or "", raw, _BOM_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            proc_raw = _cell_str(row, "Process", "0")
+            payload = BomSaveRequest(
+                Management=_cell_str(row, "Management"),
+                Seq=int(float(_cell_str(row, "Seq"))),
+                Level=int(float(_cell_str(row, "Level", "1"))),
+                Parents=_cell_str(row, "Parents"),
+                Material=_cell_str(row, "Material"),
+                Process=int(float(proc_raw)) if proc_raw != "" else 0,
+                Qty=int(float(_cell_str(row, "Qty", "1"))),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_bom(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/bom/{management}/{seq}")
+def delete_bom(management: str, seq: int, db: Session = Depends(get_db)):
+    return mes_service.delete_bom(db, management=management, seq=seq)

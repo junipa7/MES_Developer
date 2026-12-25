@@ -26,6 +26,25 @@ const DELETE_PATH_KEY_MAP = [
   [/^\/api\/alarms\/([^/?#]+)/, "Alarm"],
 ];
 
+function _extractCompositeDeleteKeys(path) {
+  const invMatch = path.match(/^\/api\/inventory\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)/);
+  if (invMatch) {
+    return [
+      `WhereHouse=${decodeURIComponent(invMatch[1])}`,
+      `Material=${decodeURIComponent(invMatch[2])}`,
+      `Status=${decodeURIComponent(invMatch[3])}`,
+    ];
+  }
+  const bomMatch = path.match(/^\/api\/bom\/([^/?#]+)\/([^/?#]+)/);
+  if (bomMatch) {
+    return [
+      `Management=${decodeURIComponent(bomMatch[1])}`,
+      `Seq=${decodeURIComponent(bomMatch[2])}`,
+    ];
+  }
+  return [];
+}
+
 const QUERY_KEY_MAP = {
   key_id: "KeyID",
   gubun: "Gubun",
@@ -62,25 +81,39 @@ function _extractKeysFromObject(obj) {
 function _extractKeys(method, path, reqBody, resData) {
   const parts = [];
 
-  // 1) DELETE 경로에서 PK 추출
-  for (const [regex, keyName] of DELETE_PATH_KEY_MAP) {
-    const m = path.match(regex);
-    if (m) {
-      parts.push(`${keyName}=${decodeURIComponent(m[1])}`);
-      break;
+  // 1) DELETE 경로에서 PK 추출 (복합키 우선)
+  const compositeKeys = _extractCompositeDeleteKeys(path);
+  if (compositeKeys.length) {
+    parts.push(...compositeKeys);
+  } else {
+    for (const [regex, keyName] of DELETE_PATH_KEY_MAP) {
+      const m = path.match(regex);
+      if (m) {
+        parts.push(`${keyName}=${decodeURIComponent(m[1])}`);
+        break;
+      }
     }
   }
 
   // 2) 일괄 저장 (rows 배열) Key 요약 추출
   if (reqBody && Array.isArray(reqBody.rows) && reqBody.rows.length > 0) {
-    const matchedField = KEY_FIELDS.find((f) => reqBody.rows.some((r) => r && r[f] !== undefined && r[f] !== null));
-    if (matchedField) {
-      const vals = reqBody.rows.map((r) => {
-        const v = r?.[matchedField];
-        if (v === undefined || v === null || String(v).trim() === "") return "(자동채번)";
-        return r?.Name ? `${v}(${r.Name})` : String(v);
-      });
-      parts.push(_formatKeyList(matchedField, vals));
+    const sampleRow = reqBody.rows[0] || {};
+    if ("WhereHouse" in sampleRow && "Material" in sampleRow && "Status" in sampleRow) {
+      const vals = reqBody.rows.map((r) => `${r.WhereHouse}/${r.Material}/${r.Status}`);
+      parts.push(_formatKeyList("Inventory", vals));
+    } else if ("Management" in sampleRow && "Seq" in sampleRow) {
+      const vals = reqBody.rows.map((r) => `${r.Management}#${r.Seq}`);
+      parts.push(_formatKeyList("BOM", vals));
+    } else {
+      const matchedField = KEY_FIELDS.find((f) => reqBody.rows.some((r) => r && r[f] !== undefined && r[f] !== null));
+      if (matchedField) {
+        const vals = reqBody.rows.map((r) => {
+          const v = r?.[matchedField];
+          if (v === undefined || v === null || String(v).trim() === "") return "(자동채번)";
+          return r?.Name ? `${v}(${r.Name})` : String(v);
+        });
+        parts.push(_formatKeyList(matchedField, vals));
+      }
     }
   } else if (reqBody && typeof reqBody === "object") {
     // 3) 단건 POST/PATCH 요청 본문에서 Key 추출
@@ -361,11 +394,35 @@ const api = {
       "UPLOAD ALARM",
       file
     ),
+  getMaterials: () => api.request("/api/materials"),
   getWarehouses: () => api.request("/api/warehouses"),
-  getInventory: (wh = "") =>
-    api.request(wh ? `/api/inventory?where_house=${encodeURIComponent(wh)}` : "/api/inventory"),
-  getBom: (management = "") =>
-    api.request(management ? `/api/bom?management=${encodeURIComponent(management)}` : "/api/bom"),
+  getInventory: (wh = "전체") =>
+    api.request(`/api/inventory?where_house=${encodeURIComponent(wh || "전체")}`),
+  saveInventoryBulk: (rows) =>
+    api.request("/api/inventory/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteInventory: (whereHouse, material, status) =>
+    api.request(
+      `/api/inventory/${encodeURIComponent(whereHouse)}/${encodeURIComponent(material)}/${encodeURIComponent(status)}`,
+      { method: "DELETE" }
+    ),
+  uploadInventoryExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/inventory/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD INVENTORY",
+      file
+    ),
+  getBom: (management = "전체") =>
+    api.request(`/api/bom?management=${encodeURIComponent(management || "전체")}`),
+  saveBomBulk: (rows) =>
+    api.request("/api/bom/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteBom: (management, seq) =>
+    api.request(`/api/bom/${encodeURIComponent(management)}/${encodeURIComponent(seq)}`, { method: "DELETE" }),
+  uploadBomExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/bom/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD BOM",
+      file
+    ),
 
   // 투입계획 / LOT
   getInputPlans: () => api.request("/api/input-plans"),
