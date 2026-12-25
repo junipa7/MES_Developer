@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="ko">
+
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MESDB Core Framework</title>
+  <link rel="stylesheet" href="/static/css/style.css?v=20261225-3" />
+</head>
+
+<body>
+  <div class="app-shell">
+    <!-- 좌측 사이드바 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">M</div>
+        <div class="brand-text">
+          <strong>MESDB Core</strong>
+          <span>HTML5 · Python · MSSQL</span>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="주요 메뉴">
+        <button class="nav-item active" data-view="dashboard">
+          <span class="nav-dot"></span>대시보드
+        </button>
+        <button class="nav-item" data-view="plans">
+          <span class="nav-dot"></span>투입계획 (InputPlan)
+        </button>
+        <button class="nav-item" data-view="lots">
+          <span class="nav-dot"></span>LOT 추적 · 공정실적
+        </button>
+        <button class="nav-item" data-view="machines">
+          <span class="nav-dot"></span>설비 모니터링 (Machine)
+        </button>
+        <button class="nav-item" data-view="material">
+          <span class="nav-dot"></span>자재재고 · BOM
+        </button>
+        <button class="nav-item" data-view="factories">
+          <span class="nav-dot"></span>공장 관리 (Factory)
+        </button>
+        <button class="nav-item" data-view="processes">
+          <span class="nav-dot"></span>공정 관리 (Process)
+        </button>
+        <button class="nav-item" data-view="managements">
+          <span class="nav-dot"></span>관리번호 (Management)
+        </button>
+        <button class="nav-item" data-view="defects">
+          <span class="nav-dot"></span>불량코드 (Defect)
+        </button>
+        <button class="nav-item" data-view="alarms">
+          <span class="nav-dot"></span>알람코드 (Alarm)
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div id="db-status-card" class="db-pill disconnected">
+          <span class="status-led"></span>
+          <div>
+            <div class="db-label">DB 연결 확인 중...</div>
+            <div class="db-target" id="db-target-text">-</div>
+          </div>
+        </div>
+        <a href="/docs" target="_blank" rel="noopener" class="docs-link">Swagger API 문서 ↗</a>
+      </div>
+    </aside>
+
+    <!-- 메인 영역 -->
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h1 id="page-title">생산 대시보드</h1>
+          <p id="page-subtitle" class="subtitle">MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약</p>
+        </div>
+        <div class="topbar-actions">
+          <span id="clock" class="clock"></span>
+          <button id="btn-refresh" class="btn btn-secondary">새로고침</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- 1. 대시보드 -->
+        <section id="view-dashboard" class="view active">
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">투입계획 달성률</div>
+              <div class="kpi-value" id="kpi-attainment">0%</div>
+              <div class="kpi-meta"><span id="kpi-input-result">0</span> / <span id="kpi-plan-total">0</span> EA</div>
+              <div class="progress-track">
+                <div class="progress-fill" id="kpi-attainment-bar" style="width:0%"></div>
+              </div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">LOT 직행률 (FPY)</div>
+              <div class="kpi-value success" id="kpi-fpy">100%</div>
+              <div class="kpi-meta">투입 <span id="kpi-lot-input">0</span> / 불량 <span id="kpi-lot-defect">0</span></div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">설비 가동률</div>
+              <div class="kpi-value accent" id="kpi-util">0%</div>
+              <div class="kpi-meta" id="kpi-machine-breakdown">RUN 0 / WAIT 0 / STOP 0</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">진행 중 LOT</div>
+              <div class="kpi-value" id="kpi-active-lots">0</div>
+              <div class="kpi-meta">중지 <span id="kpi-stopped-lots">0</span> / 전체 <span id="kpi-total-lots">0</span>
+              </div>
+            </article>
+          </div>
+
+          <div class="panel-grid-2">
+            <article class="panel">
+              <div class="panel-header">
+                <h2>공장별 설비 가동 현황</h2>
+              </div>
+              <div id="factory-chart" class="chart-area"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-header">
+                <h2>불량 유형 분포 (DefectResult)</h2>
+              </div>
+              <div id="defect-chart" class="chart-area"></div>
+            </article>
+          </div>
+
+          <div class="panel-grid-2">
+            <article class="panel">
+              <div class="panel-header">
+                <h2>최근 LOT 현황</h2>
+                <button class="btn btn-text" data-goto="lots">전체 보기 →</button>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>LOT</th>
+                      <th>관리번호</th>
+                      <th>현재공정</th>
+                      <th>현재수량</th>
+                      <th>상태</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-lot-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <h2>최근 공정실적 (ProcessResult)</h2>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>완료시각</th>
+                      <th>LOT</th>
+                      <th>공정</th>
+                      <th>설비</th>
+                      <th>양품 / 불량</th>
+                    </tr>
+                  </thead>
+                  <tbody id="dash-result-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 2. 투입계획 (InputPlan) -->
+        <section id="view-plans" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <span>투입계획 수립 및 <code>dbo.Lot_Create</code> 실행</span>
+            </div>
+            <button id="btn-open-plan-modal" class="btn btn-primary">+ 투입계획 등록</button>
+          </div>
+          <article class="panel">
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>PlanID</th>
+                    <th>계획일</th>
+                    <th>관리번호</th>
+                    <th>제품명</th>
+                    <th>LotSize</th>
+                    <th>계획수량</th>
+                    <th>투입실적</th>
+                    <th>잔량</th>
+                    <th>상태</th>
+                    <th>작업</th>
+                  </tr>
+                </thead>
+                <tbody id="plan-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 3. LOT 추적 / 공정실적 -->
+        <section id="view-lots" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="lot-status-filter">LOT 상태</label>
+              <select id="lot-status-filter">
+                <option value="">전체</option>
+                <option value="생성">생성</option>
+                <option value="진행">진행</option>
+                <option value="중지">중지</option>
+                <option value="완료">완료</option>
+                <option value="LOTOUT">LOTOUT</option>
+              </select>
+            </div>
+          </div>
+
+          <article class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <h2>LOT 목록 (dbo.Lot)</h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>LOT</th>
+                    <th>Seq</th>
+                    <th>관리번호</th>
+                    <th>공장 / 라인</th>
+                    <th>현재공정 (작업)</th>
+                    <th>투입 / 불량 / 현재</th>
+                    <th>상태</th>
+                    <th>제어</th>
+                  </tr>
+                </thead>
+                <tbody id="lot-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>최근 공정실적 이력 (dbo.ProcessResult)</h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>완료시각</th>
+                    <th>LOT</th>
+                    <th>Seq</th>
+                    <th>공정 (작업)</th>
+                    <th>설비</th>
+                    <th>투입 / 불량 / 결과</th>
+                    <th>작업자</th>
+                  </tr>
+                </thead>
+                <tbody id="result-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 4. 설비 모니터링 (Machine) -->
+        <section id="view-machines" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="machine-factory-filter">공장</label>
+              <select id="machine-factory-filter">
+                <option value="">전체</option>
+              </select>
+              <label for="machine-status-filter">상태</label>
+              <select id="machine-status-filter">
+                <option value="">전체</option>
+                <option value="RUN">RUN</option>
+                <option value="WAIT">WAIT</option>
+                <option value="STOP">STOP</option>
+              </select>
+            </div>
+          </div>
+          <div id="machine-grid" class="eqp-grid"></div>
+        </section>
+
+        <!-- 5. 자재재고 / BOM -->
+        <section id="view-material" class="view">
+          <div class="panel-grid-2">
+            <article class="panel">
+              <div class="panel-header">
+                <h2>창고별 자재재고 (MaterialInventory)</h2>
+                <select id="inv-wh-filter">
+                  <option value="">전체 창고</option>
+                </select>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>창고</th>
+                      <th>자재코드</th>
+                      <th>자재명</th>
+                      <th>상태</th>
+                      <th>수량</th>
+                    </tr>
+                  </thead>
+                  <tbody id="inv-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <h2>관리번호별 BOM (BillOfMaterial)</h2>
+                <select id="bom-mgmt-filter"></select>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Seq</th>
+                      <th>Lv</th>
+                      <th>상위코드</th>
+                      <th>자재코드</th>
+                      <th>투입공정</th>
+                      <th>소요량</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bom-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 6. 공장 관리 (dbo.Factory Spreadsheet) -->
+        <section id="view-factories" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <button id="btn-factory-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-factory-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-factory-save" class="btn btn-success">저장</button>
+              <button id="btn-factory-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-factory-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/factories/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="factory-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Factory 스프레드시트 <span id="factory-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 (전체 목록 표시)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="factory-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="factory-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="width: 140px;">공장코드 (Factory)</th>
+                    <th style="min-width: 240px;">공장명 (Name)</th>
+                    <th style="width: 140px;">작업자 (EventUser)</th>
+                    <th style="width: 170px;">수정일시 (EventTime)</th>
+                    <th style="width: 110px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="factory-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7. 공정 관리 (dbo.Process Spreadsheet) -->
+        <section id="view-processes" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="proc-type-filter">공정유형 (Process.Type)</label>
+              <select id="proc-type-filter">
+                <option value="전체">전체</option>
+              </select>
+              <button id="btn-proc-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-proc-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-proc-save" class="btn btn-success">저장</button>
+              <button id="btn-proc-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-proc-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/processes/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="proc-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Process 스프레드시트 <span id="proc-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 (SP: Process_Select / Process_Save /
+                Process_Delete)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="proc-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="proc-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="width: 110px;">공정코드 (Process)</th>
+                    <th style="min-width: 180px;">공정명 (Name)</th>
+                    <th style="width: 130px;">작업구분 (Work)</th>
+                    <th style="width: 130px;">공정유형 (Type)</th>
+                    <th style="width: 90px;">설비사용 (Y/N)</th>
+                    <th style="width: 120px;">작업자</th>
+                    <th style="width: 160px;">수정일시</th>
+                    <th style="width: 110px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="proc-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 7. 관리번호 (dbo.Management Spreadsheet) -->
+        <section id="view-managements" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="mgmt-code-filter">관리번호</label>
+              <select id="mgmt-code-filter">
+                <option value="전체">전체</option>
+              </select>
+              <button id="btn-mgmt-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-mgmt-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-mgmt-save" class="btn btn-success">저장</button>
+              <button id="btn-mgmt-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-mgmt-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/managements/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="mgmt-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Management 스프레드시트 <span id="mgmt-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">신규 추가 시 관리번호를 비워두면 자동 채번됩니다 (SP: Management_Select / Management_Save / Management_Delete)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="mgmt-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="mgmt-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="min-width: 120px;">관리번호</th>
+                    <th style="min-width: 140px;">제품명 (Name)</th>
+                    <th style="min-width: 130px;">라우팅 (Routing)</th>
+                    <th style="min-width: 90px;">고객사</th>
+                    <th style="min-width: 80px;">Memory</th>
+                    <th style="min-width: 70px;">PCB</th>
+                    <th style="min-width: 80px;">Lens</th>
+                    <th style="min-width: 95px;">Battery</th>
+                    <th style="min-width: 100px;">CPU</th>
+                    <th style="min-width: 70px;">Screen</th>
+                    <th style="width: 80px;">LotSize</th>
+                    <th style="width: 95px;">작업자</th>
+                    <th style="width: 110px;">수정일시</th>
+                    <th style="width: 80px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="mgmt-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 8. 불량코드 (dbo.Defect Spreadsheet) -->
+        <section id="view-defects" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="defect-proc-filter">공정 (Process)</label>
+              <select id="defect-proc-filter">
+                <option value="">전체</option>
+              </select>
+              <button id="btn-defect-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-defect-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-defect-save" class="btn btn-success">저장</button>
+              <button id="btn-defect-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-defect-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/defects/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="defect-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Defect 스프레드시트 <span id="defect-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 (Table: dbo.Defect)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="defect-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="defect-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="width: 130px;">불량코드 (Defect)</th>
+                    <th style="min-width: 220px;">불량명 (Name)</th>
+                    <th style="width: 170px;">공정 (Process)</th>
+                    <th style="width: 100px;">정렬순서</th>
+                    <th style="width: 120px;">작업자</th>
+                    <th style="width: 150px;">수정일시</th>
+                    <th style="width: 90px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="defect-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 9. 알람코드 (dbo.Alarm Spreadsheet) -->
+        <section id="view-alarms" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <button id="btn-alarm-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-alarm-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-alarm-save" class="btn btn-success">저장</button>
+              <button id="btn-alarm-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-alarm-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/alarms/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="alarm-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Alarm 스프레드시트 <span id="alarm-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 (SP: Alarm_Save / Alarm_Delete)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="alarm-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="alarm-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="width: 140px;">알람코드 (Alarm)</th>
+                    <th style="min-width: 260px;">알람명 (Name)</th>
+                    <th style="width: 130px;">작업자</th>
+                    <th style="width: 160px;">수정일시</th>
+                    <th style="width: 100px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="alarm-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+      </main>
+
+      <!-- 하단 실행 이력 / 에러 로그 표시창 -->
+      <section id="log-dock" class="log-dock" aria-label="실행 이력 및 에러 로그">
+        <div id="log-resizer" class="log-resizer" title="위/아래로 드래그하여 높이 조절"></div>
+        <div class="log-header">
+          <div class="log-title-group">
+            <strong>실행 이력 · 에러 로그</strong>
+            <span id="log-total-count" class="log-badge log-badge-neutral">0</span>
+            <span id="log-error-count" class="log-badge log-badge-error hidden">ERROR 0</span>
+          </div>
+          <div class="log-controls">
+            <div class="log-filters" role="group" aria-label="로그 레벨 필터">
+              <button type="button" class="log-filter active" data-level="ALL">전체</button>
+              <button type="button" class="log-filter" data-level="INFO">INFO</button>
+              <button type="button" class="log-filter" data-level="SUCCESS">OK</button>
+              <button type="button" class="log-filter" data-level="WARN">WARN</button>
+              <button type="button" class="log-filter" data-level="ERROR">ERROR</button>
+            </div>
+            <label class="log-auto-scroll">
+              <input type="checkbox" id="log-auto-scroll" checked /> 자동스크롤
+            </label>
+            <button type="button" id="btn-log-copy" class="btn-log">복사</button>
+            <button type="button" id="btn-log-clear" class="btn-log">초기화</button>
+            <button type="button" id="btn-log-toggle" class="btn-log">접기 ▾</button>
+          </div>
+        </div>
+        <div id="log-list" class="log-list">
+          <div class="log-empty">실행된 API 요청, 작업 결과, 에러 상세 내용이 여기에 기록됩니다.</div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 투입계획 등록 모달 -->
+  <div id="modal-plan" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>투입계획 등록 (InputPlan_Save)</h3>
+        <button class="modal-close" data-close="modal-plan">×</button>
+      </div>
+      <form id="plan-form" class="form-stack">
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="plan-mgmt">관리번호 *</label>
+            <select id="plan-mgmt" required></select>
+          </div>
+          <div class="form-field">
+            <label for="plan-date">계획일 *</label>
+            <input id="plan-date" type="date" required />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="plan-qty">계획 수량 *</label>
+            <input id="plan-qty" type="number" min="1" value="100" required />
+          </div>
+          <div class="form-field">
+            <label for="plan-user">작업자 *</label>
+            <input id="plan-user" type="text" value="이승훈" required />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close="modal-plan">취소</button>
+          <button type="submit" class="btn btn-primary">저장</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- LOT 생성 모달 -->
+  <div id="modal-lot-create" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>LOT 생성 (Lot_Create)</h3>
+        <button class="modal-close" data-close="modal-lot-create">×</button>
+      </div>
+      <form id="lot-create-form" class="form-stack">
+        <input id="lc-plan-id" type="hidden" />
+        <div class="form-field">
+          <label>대상 투입계획</label>
+          <input id="lc-plan-label" type="text" readonly />
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="lc-factory">공장 *</label>
+            <select id="lc-factory" required></select>
+          </div>
+          <div class="form-field">
+            <label for="lc-line">라인 *</label>
+            <select id="lc-line" required></select>
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="lc-max-qty">생성 LOT 개수 *</label>
+            <input id="lc-max-qty" type="number" min="1" max="50" value="1" required />
+          </div>
+          <div class="form-field">
+            <label for="lc-user">작업자 *</label>
+            <input id="lc-user" type="text" value="이승훈" required />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close="modal-lot-create">취소</button>
+          <button type="submit" class="btn btn-primary">LOT 생성</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 공정실적 처리 모달 -->
+  <div id="modal-lot-run" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>공정실적 처리 (Lot_Process_Run)</h3>
+        <button class="modal-close" data-close="modal-lot-run">×</button>
+      </div>
+      <form id="lot-run-form" class="form-stack">
+        <input id="lr-lot" type="hidden" />
+        <input id="lr-routing-no" type="hidden" />
+        <div class="form-field">
+          <label>LOT / 현재공정</label>
+          <input id="lr-label" type="text" readonly />
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="lr-machine">설비코드 (설비사용공정 시)</label>
+            <select id="lr-machine"></select>
+          </div>
+          <div class="form-field">
+            <label for="lr-user">작업자 *</label>
+            <input id="lr-user" type="text" value="김정연" required />
+          </div>
+        </div>
+        <div class="form-row-2">
+          <div class="form-field">
+            <label for="lr-defect">불량코드 (선택)</label>
+            <select id="lr-defect"></select>
+          </div>
+          <div class="form-field">
+            <label for="lr-defect-qty">불량 수량</label>
+            <input id="lr-defect-qty" type="number" min="0" value="0" />
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close="modal-lot-run">취소</button>
+          <button type="submit" class="btn btn-primary">실적 처리</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- LOT 중지 모달 -->
+  <div id="modal-lot-stop" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>LOT 중지 (LotStop_Stop)</h3>
+        <button class="modal-close" data-close="modal-lot-stop">×</button>
+      </div>
+      <form id="lot-stop-form" class="form-stack">
+        <input id="ls-lot" type="hidden" />
+        <input id="ls-seq" type="hidden" />
+        <div class="form-field">
+          <label for="ls-alarm">알람코드 *</label>
+          <select id="ls-alarm" required></select>
+        </div>
+        <div class="form-field">
+          <label for="ls-reason">중지사유 (5글자 이상) *</label>
+          <textarea id="ls-reason" rows="2" minlength="5" placeholder="예: 기판 출력 불량으로 일시 중지" required></textarea>
+        </div>
+        <div class="form-field">
+          <label for="ls-user">작업자 *</label>
+          <input id="ls-user" type="text" value="이승훈" required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close="modal-lot-stop">취소</button>
+          <button type="submit" class="btn btn-primary">중지 실행</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 설비 중지 모달 -->
+  <div id="modal-machine-stop" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>설비 중지 (MachineStop_Stop)</h3>
+        <button class="modal-close" data-close="modal-machine-stop">×</button>
+      </div>
+      <form id="machine-stop-form" class="form-stack">
+        <input id="ms-machine" type="hidden" />
+        <div class="form-field">
+          <label>설비</label>
+          <input id="ms-label" type="text" readonly />
+        </div>
+        <div class="form-field">
+          <label for="ms-code">중지 코드 *</label>
+          <select id="ms-code">
+            <option value="설비고장">설비고장</option>
+            <option value="설비보전">설비보전</option>
+          </select>
+        </div>
+        <div class="form-field">
+          <label for="ms-reason">중지 사유 (5글자 이상) *</label>
+          <textarea id="ms-reason" rows="2" minlength="5" placeholder="예: 센서 이상 점검 필요" required></textarea>
+        </div>
+        <div class="form-field">
+          <label for="ms-user">작업자 *</label>
+          <input id="ms-user" type="text" value="이승훈" required />
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-close="modal-machine-stop">취소</button>
+          <button type="submit" class="btn btn-primary">중지 실행</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/js/logger.js?v=20261225-3"></script>
+  <script src="/static/js/api.js?v=20261225-3"></script>
+  <script src="/static/js/app.js?v=20261225-3"></script>
+</body>
+
+</html>

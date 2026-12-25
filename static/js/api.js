@@ -1,0 +1,398 @@
+/**
+ * MESDB REST API 통신 래퍼 (실행 이력 / 에러 로거 + Key 자동 표시 연동)
+ */
+const KEY_FIELDS = [
+  "Management",
+  "Lot",
+  "PlanID",
+  "Machine",
+  "StopID",
+  "Process",
+  "Factory",
+  "Defect",
+  "Alarm",
+  "RoutingNo",
+  "Routing",
+  "Seq",
+  "WhereHouse",
+  "Material",
+];
+
+const DELETE_PATH_KEY_MAP = [
+  [/^\/api\/factories\/([^/?#]+)/, "Factory"],
+  [/^\/api\/processes\/([^/?#]+)/, "Process"],
+  [/^\/api\/managements\/([^/?#]+)/, "Management"],
+  [/^\/api\/defects\/([^/?#]+)/, "Defect"],
+  [/^\/api\/alarms\/([^/?#]+)/, "Alarm"],
+];
+
+const QUERY_KEY_MAP = {
+  key_id: "KeyID",
+  gubun: "Gubun",
+  management: "Management",
+  process: "Process",
+  factory: "Factory",
+  status: "Status",
+  where_house: "WhereHouse",
+  plan_id: "PlanID",
+  lot: "Lot",
+  routing: "Routing",
+};
+
+function _formatKeyList(name, values) {
+  const unique = [...new Set(values.filter((v) => v !== undefined && v !== null && String(v).trim() !== "").map((v) => String(v)))];
+  if (!unique.length) return "";
+  if (unique.length === 1) return `${name}=${unique[0]}`;
+  if (unique.length <= 5) return `${name}=[${unique.join(", ")}]`;
+  return `${name}=[${unique.slice(0, 5).join(", ")} 외 ${unique.length - 5}건]`;
+}
+
+function _extractKeysFromObject(obj) {
+  if (!obj || typeof obj !== "object") return [];
+  const parts = [];
+  for (const field of KEY_FIELDS) {
+    if (obj[field] !== undefined && obj[field] !== null && String(obj[field]).trim() !== "") {
+      parts.push(`${field}=${obj[field]}`);
+      if (parts.length >= 3) break;
+    }
+  }
+  return parts;
+}
+
+function _extractKeys(method, path, reqBody, resData) {
+  const parts = [];
+
+  // 1) DELETE 경로에서 PK 추출
+  for (const [regex, keyName] of DELETE_PATH_KEY_MAP) {
+    const m = path.match(regex);
+    if (m) {
+      parts.push(`${keyName}=${decodeURIComponent(m[1])}`);
+      break;
+    }
+  }
+
+  // 2) 일괄 저장 (rows 배열) Key 요약 추출
+  if (reqBody && Array.isArray(reqBody.rows) && reqBody.rows.length > 0) {
+    const matchedField = KEY_FIELDS.find((f) => reqBody.rows.some((r) => r && r[f] !== undefined && r[f] !== null));
+    if (matchedField) {
+      const vals = reqBody.rows.map((r) => {
+        const v = r?.[matchedField];
+        if (v === undefined || v === null || String(v).trim() === "") return "(자동채번)";
+        return r?.Name ? `${v}(${r.Name})` : String(v);
+      });
+      parts.push(_formatKeyList(matchedField, vals));
+    }
+  } else if (reqBody && typeof reqBody === "object") {
+    // 3) 단건 POST/PATCH 요청 본문에서 Key 추출
+    parts.push(..._extractKeysFromObject(reqBody));
+  }
+
+  // 4) 응답에 새로 생성된 Key가 있으면 보강
+  if (!parts.length && resData && typeof resData === "object" && !Array.isArray(resData)) {
+    if (Array.isArray(resData.created_lots) && resData.created_lots.length) {
+      parts.push(_formatKeyList("Lot", resData.created_lots));
+    } else {
+      parts.push(..._extractKeysFromObject(resData));
+    }
+  }
+
+  // 5) GET 조회 파라미터 Key 표시
+  if (method === "GET" && path.includes("?")) {
+    const qs = new URLSearchParams(path.split("?")[1]);
+    for (const [param, val] of qs.entries()) {
+      if (param === "limit" || param === "include_all") continue;
+      if (val && QUERY_KEY_MAP[param]) {
+        parts.push(`${QUERY_KEY_MAP[param]}=${val}`);
+      }
+    }
+  }
+
+  return [...new Set(parts)].join(" · ");
+}
+
+function _extractChangeSummary(method, path, reqBody, resData) {
+  if (resData && typeof resData === "object" && Array.isArray(resData.errors) && resData.errors.length > 0) {
+    const errItems = resData.errors
+      .slice(0, 3)
+      .map((e) => {
+        const k = _extractKeysFromObject(e).join(",") || (e.row ? `row=${e.row}` : "");
+        return k ? `${k}: ${e.error}` : e.error;
+      })
+      .join(" | ");
+    return `성공 ${resData.saved}건 / 실패 ${resData.failed}건 (${errItems})`;
+  }
+  if (Array.isArray(resData)) return `${resData.length}건 조회`;
+  if (resData && typeof resData === "object") {
+    if (typeof resData.saved === "number" && typeof resData.failed === "number") {
+      return `저장 성공 ${resData.saved}건 / 실패 ${resData.failed}건`;
+    }
+    if (resData.message) return resData.message;
+    if (resData.database && typeof resData.database.connected === "boolean") {
+      return resData.database.connected
+        ? `DB 정상 (${resData.database.target})`
+        : `DB 오류 (${resData.database.error || "연결 실패"})`;
+    }
+  }
+  if (method === "DELETE") return "삭제 완료";
+  return "응답 수신";
+}
+
+function _parseRequestBody(body) {
+  if (!body || typeof body !== "string") return null;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return body;
+  }
+}
+
+async function _uploadExcel(url, label, file) {
+  const started = performance.now();
+  const formData = new FormData();
+  formData.append("file", file);
+  const fileKey = `File=${file?.name || "unknown"}`;
+
+  let res;
+  try {
+    res = await fetch(url, { method: "POST", body: formData });
+  } catch (networkErr) {
+    const ms = Math.round(performance.now() - started);
+    if (typeof appLogger !== "undefined") {
+      appLogger.error(label, `네트워크 오류: ${networkErr.message}`, {
+        keys: fileKey,
+        meta: `${ms}ms`,
+        detail: { url, file: file?.name, error: networkErr.stack || networkErr.message },
+      });
+    }
+    throw networkErr;
+  }
+
+  const ms = Math.round(performance.now() - started);
+  const rawText = await res.text();
+  let data = null;
+  try {
+    data = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    data = rawText;
+  }
+
+  if (!res.ok) {
+    const detail =
+      data && typeof data === "object"
+        ? (data.detail || JSON.stringify(data))
+        : (rawText || `HTTP ${res.status}`);
+    if (typeof appLogger !== "undefined") {
+      appLogger.error(label, `HTTP ${res.status} - ${detail}`, {
+        keys: fileKey,
+        meta: `${ms}ms`,
+        detail: { url, file: file?.name, status: res.status, response: data },
+      });
+    }
+    throw new Error(detail);
+  }
+
+  if (typeof appLogger !== "undefined") {
+    const hasFailures = data && typeof data.failed === "number" && data.failed > 0;
+    const summary = _extractChangeSummary("POST", url, null, data);
+    appLogger[hasFailures ? "warn" : "success"](label, summary, {
+      keys: fileKey,
+      meta: `HTTP ${res.status} · ${ms}ms`,
+      detail: data,
+      expand: hasFailures,
+    });
+  }
+  return data;
+}
+
+const api = {
+  async request(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    const cleanPath = path.split("?")[0];
+    const label = `${method} ${cleanPath}`;
+    const started = performance.now();
+    const reqBody = _parseRequestBody(options.body);
+
+    let res;
+    try {
+      res = await fetch(path, {
+        headers: {
+          "Content-Type": "application/json",
+          ...(options.headers || {}),
+        },
+        ...options,
+      });
+    } catch (networkErr) {
+      const ms = Math.round(performance.now() - started);
+      if (typeof appLogger !== "undefined") {
+        appLogger.error(label, `네트워크 오류: ${networkErr.message}`, {
+          keys: _extractKeys(method, path, reqBody, null),
+          meta: `${ms}ms`,
+          detail: { method, path, request: reqBody, error: networkErr.stack || networkErr.message },
+        });
+      }
+      throw networkErr;
+    }
+
+    const ms = Math.round(performance.now() - started);
+    if (res.status === 204) {
+      if (typeof appLogger !== "undefined") {
+        appLogger.success(label, "처리 완료 (204 No Content)", {
+          keys: _extractKeys(method, path, reqBody, null),
+          meta: `HTTP 204 · ${ms}ms`,
+        });
+      }
+      return null;
+    }
+
+    const rawText = await res.text();
+    let data = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = rawText;
+    }
+
+    const keys = _extractKeys(method, path, reqBody, data);
+
+    if (!res.ok) {
+      const detail =
+        data && typeof data === "object"
+          ? (data.detail || JSON.stringify(data))
+          : (rawText || `HTTP ${res.status}`);
+      if (typeof appLogger !== "undefined") {
+        appLogger.error(label, `HTTP ${res.status} - ${detail}`, {
+          keys,
+          meta: `${ms}ms`,
+          detail: {
+            method,
+            path,
+            status: res.status,
+            keys,
+            request: reqBody,
+            response: data,
+          },
+        });
+      }
+      throw new Error(detail);
+    }
+
+    if (typeof appLogger !== "undefined") {
+      const isWrite = method !== "GET";
+      const hasFailures = data && typeof data === "object" && typeof data.failed === "number" && data.failed > 0;
+      const isDbDown = cleanPath === "/api/health" && data?.database?.connected === false;
+      const level = hasFailures || isDbDown ? "error" : isWrite ? "success" : "info";
+      appLogger[level](label, _extractChangeSummary(method, path, reqBody, data), {
+        keys,
+        meta: `HTTP ${res.status} · ${ms}ms`,
+        detail: (isWrite || hasFailures || isDbDown) ? { keys, request: reqBody, response: data } : undefined,
+        expand: hasFailures || isDbDown,
+      });
+    }
+    return data;
+  },
+
+  getHealth: () => api.request("/api/health"),
+  getDashboard: () => api.request("/api/dashboard"),
+
+  // 기준정보
+  getCodes: (keyId, includeAll = false) =>
+    api.request(`/api/codes?key_id=${encodeURIComponent(keyId)}&include_all=${includeAll ? "true" : "false"}`),
+  getFactories: () => api.request("/api/factories"),
+  saveFactory: (body) =>
+    api.request("/api/factories", { method: "POST", body: JSON.stringify(body) }),
+  saveFactoriesBulk: (rows) =>
+    api.request("/api/factories/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteFactory: (factoryCode) =>
+    api.request(`/api/factories/${encodeURIComponent(factoryCode)}`, { method: "DELETE" }),
+  uploadFactoryExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/factories/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD FACTORY",
+      file
+    ),
+  getLines: () => api.request("/api/lines"),
+  getProcesses: (gubun = "전체") =>
+    api.request(`/api/processes?gubun=${encodeURIComponent(gubun || "전체")}`),
+  saveProcess: (body) =>
+    api.request("/api/processes", { method: "POST", body: JSON.stringify(body) }),
+  saveProcessesBulk: (rows) =>
+    api.request("/api/processes/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteProcess: (processCode) =>
+    api.request(`/api/processes/${encodeURIComponent(processCode)}`, { method: "DELETE" }),
+  uploadProcessExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/processes/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD PROCESS",
+      file
+    ),
+  getRoutings: () => api.request("/api/routings"),
+  getManagements: (management = "전체") =>
+    api.request(`/api/managements?management=${encodeURIComponent(management || "전체")}`),
+  saveManagementsBulk: (rows) =>
+    api.request("/api/managements/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteManagement: (code) =>
+    api.request(`/api/managements/${encodeURIComponent(code)}`, { method: "DELETE" }),
+  uploadManagementExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/managements/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD MANAGEMENT",
+      file
+    ),
+  getDefects: (process) =>
+    api.request(process ? `/api/defects?process=${encodeURIComponent(process)}` : "/api/defects"),
+  saveDefectsBulk: (rows) =>
+    api.request("/api/defects/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteDefect: (code) =>
+    api.request(`/api/defects/${encodeURIComponent(code)}`, { method: "DELETE" }),
+  uploadDefectExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/defects/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD DEFECT",
+      file
+    ),
+  getAlarms: () => api.request("/api/alarms"),
+  saveAlarmsBulk: (rows) =>
+    api.request("/api/alarms/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteAlarm: (code) =>
+    api.request(`/api/alarms/${encodeURIComponent(code)}`, { method: "DELETE" }),
+  uploadAlarmExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/alarms/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD ALARM",
+      file
+    ),
+  getWarehouses: () => api.request("/api/warehouses"),
+  getInventory: (wh = "") =>
+    api.request(wh ? `/api/inventory?where_house=${encodeURIComponent(wh)}` : "/api/inventory"),
+  getBom: (management = "") =>
+    api.request(management ? `/api/bom?management=${encodeURIComponent(management)}` : "/api/bom"),
+
+  // 투입계획 / LOT
+  getInputPlans: () => api.request("/api/input-plans"),
+  saveInputPlan: (body) =>
+    api.request("/api/input-plans", { method: "POST", body: JSON.stringify(body) }),
+  createLots: (body) =>
+    api.request("/api/lots/create", { method: "POST", body: JSON.stringify(body) }),
+  getLots: (status = "") =>
+    api.request(status ? `/api/lots?status=${encodeURIComponent(status)}` : "/api/lots"),
+  runLotProcess: (body) =>
+    api.request("/api/lots/run", { method: "POST", body: JSON.stringify(body) }),
+  stopLot: (body) =>
+    api.request("/api/lots/stop", { method: "POST", body: JSON.stringify(body) }),
+  releaseLot: (body) =>
+    api.request("/api/lots/release", { method: "POST", body: JSON.stringify(body) }),
+  getProcessResults: (limit = 50) => api.request(`/api/process-results?limit=${limit}`),
+
+  // 설비
+  getMachines: (factory = "", status = "") => {
+    const params = new URLSearchParams();
+    if (factory) params.set("factory", factory);
+    if (status) params.set("status", status);
+    const qs = params.toString();
+    return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
+  },
+  stopMachine: (body) =>
+    api.request("/api/machines/stop", { method: "POST", body: JSON.stringify(body) }),
+  releaseMachine: (body) =>
+    api.request("/api/machines/release", { method: "POST", body: JSON.stringify(body) }),
+};

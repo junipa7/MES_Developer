@@ -1,0 +1,845 @@
+"""MESDB 기준정보 및 자재/BOM 조회 API."""
+import csv
+import io
+from typing import Optional
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
+from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
+
+from app.core.database import get_db
+from app.models.mes_models import (
+    Alarm,
+    BillOfMaterial,
+    Defect,
+    Employee,
+    Factory,
+    Line,
+    Management,
+    ManagementSpec,
+    Material,
+    MaterialInventory,
+    Process,
+    Routing,
+    RoutingProcess,
+    Spec,
+    WhereHouse,
+)
+from app.schemas.mes_schemas import (
+    AlarmBulkSaveRequest,
+    AlarmSaveRequest,
+    DefectBulkSaveRequest,
+    DefectSaveRequest,
+    FactoryBulkSaveRequest,
+    FactorySaveRequest,
+    ManagementBulkSaveRequest,
+    ManagementSaveRequest,
+    ProcessBulkSaveRequest,
+    ProcessSaveRequest,
+)
+from app.services import mes_service
+
+router = APIRouter(prefix="/api", tags=["Master Data"])
+
+
+@router.get("/codes")
+def list_codes(
+    key_id: str = Query(..., description="dbo.Code.KeyID (예: Process.Type)"),
+    include_all: bool = Query(False, description="앞에 '전체' 항목 추가 여부"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.list_codes(db, key_id=key_id, include_all=include_all)
+
+
+@router.get("/factories")
+def list_factories(db: Session = Depends(get_db)):
+    return mes_service.list_factories(db)
+
+
+@router.post("/factories")
+def save_factory(payload: FactorySaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_factory(db, payload)
+
+
+@router.post("/factories/bulk")
+def save_factories_bulk(payload: FactoryBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_factory(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Factory": row.Factory, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Factory": row.Factory, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/factories/{factory_code}")
+def delete_factory(factory_code: int, db: Session = Depends(get_db)):
+    return mes_service.delete_factory(db, factory_code=factory_code)
+
+
+@router.get("/factories/excel-template")
+def download_factory_template():
+    headers = ["Factory", "Name", "EventUser"]
+    sample = [4, "인천1공장", "SYSTEM"]
+    try:
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Factory"
+        ws.append(headers)
+        ws.append(sample)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="factory_template.xlsx"'},
+        )
+    except ImportError:
+        text_buf = io.StringIO()
+        writer = csv.writer(text_buf)
+        writer.writerow(headers)
+        writer.writerow(sample)
+        return StreamingResponse(
+            io.BytesIO(text_buf.getvalue().encode("utf-8-sig")),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="factory_template.csv"'},
+        )
+
+
+def _normalize_factory_header(h: object) -> str:
+    key = str(h or "").strip().lower().replace(" ", "")
+    mapping = {
+        "factory": "Factory",
+        "공장": "Factory",
+        "공장코드": "Factory",
+        "name": "Name",
+        "공장명": "Name",
+        "이름": "Name",
+        "eventuser": "EventUser",
+        "작업자": "EventUser",
+        "사용자": "EventUser",
+    }
+    return mapping.get(key, str(h or "").strip())
+
+
+@router.post("/factories/excel-upload")
+async def upload_factory_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    filename = (file.filename or "").lower()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="빈 파일입니다.")
+
+    parsed_rows: list[dict] = []
+    if filename.endswith((".xlsx", ".xlsm")):
+        try:
+            from openpyxl import load_workbook
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="서버에 openpyxl 패키지가 설치되어 있지 않습니다. `pip install openpyxl` 실행 후 다시 시도하세요.",
+            ) from exc
+
+        wb = load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb.active
+        all_rows = list(ws.iter_rows(values_only=True))
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="엑셀 시트에 데이터가 없습니다.")
+        headers = [_normalize_factory_header(h) for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(v is not None and str(v).strip() != "" for v in r):
+                continue
+            parsed_rows.append(dict(zip(headers, r)))
+    elif filename.endswith(".csv"):
+        text_content = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text_content))
+        if not reader.fieldnames:
+            raise HTTPException(status_code=400, detail="CSV 헤더가 없습니다.")
+        for r in reader:
+            if not any(v is not None and str(v).strip() != "" for v in r.values()):
+                continue
+            parsed_rows.append({_normalize_factory_header(k): v for k, v in r.items()})
+    else:
+        raise HTTPException(status_code=400, detail="지원하는 파일 형식은 .xlsx, .xlsm, .csv 입니다.")
+
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            factory_val = int(float(str(row.get("Factory", "")).strip()))
+            name_val = str(row.get("Name", "")).strip()
+            user_val = str(row.get("EventUser") or event_user).strip() or event_user
+
+            payload = FactorySaveRequest(
+                Factory=factory_val,
+                Name=name_val,
+                EventUser=user_val,
+            )
+            mes_service.save_factory(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+
+    return {
+        "ok": len(errors) == 0,
+        "total": len(parsed_rows),
+        "saved": saved,
+        "failed": len(errors),
+        "errors": errors,
+    }
+
+
+@router.get("/lines")
+def list_lines(db: Session = Depends(get_db)):
+    return [
+        {"Line": ln.Line, "Name": ln.Name}
+        for ln in db.query(Line).order_by(Line.Line.asc()).all()
+    ]
+
+
+@router.get("/processes")
+def list_processes(
+    gubun: str = Query("전체", description="dbo.Process_Select @Gubun"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.select_processes(db, gubun=gubun)
+
+
+@router.post("/processes")
+def save_process(payload: ProcessSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_process(db, payload)
+
+
+@router.post("/processes/bulk")
+def save_processes_bulk(payload: ProcessBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_process(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Process": row.Process, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Process": row.Process, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/processes/{process_code}")
+def delete_process(process_code: int, db: Session = Depends(get_db)):
+    return mes_service.delete_process(db, process_code=process_code)
+
+
+@router.get("/processes/excel-template")
+def download_process_template():
+    headers = ["Process", "Name", "Work", "Type", "MachineFlag", "EventUser"]
+    sample = [110, "샘플공정", "완료", "작업공정", "Y", "SYSTEM"]
+    try:
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Process"
+        ws.append(headers)
+        ws.append(sample)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": 'attachment; filename="process_template.xlsx"'},
+        )
+    except ImportError:
+        text_buf = io.StringIO()
+        writer = csv.writer(text_buf)
+        writer.writerow(headers)
+        writer.writerow(sample)
+        return StreamingResponse(
+            io.BytesIO(text_buf.getvalue().encode("utf-8-sig")),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": 'attachment; filename="process_template.csv"'},
+        )
+
+
+def _normalize_header(h: object) -> str:
+    key = str(h or "").strip().lower().replace(" ", "")
+    mapping = {
+        "process": "Process",
+        "공정": "Process",
+        "공정코드": "Process",
+        "name": "Name",
+        "공정명": "Name",
+        "work": "Work",
+        "작업": "Work",
+        "작업구분": "Work",
+        "type": "Type",
+        "유형": "Type",
+        "공정유형": "Type",
+        "machineflag": "MachineFlag",
+        "설비": "MachineFlag",
+        "설비사용": "MachineFlag",
+        "설비플래그": "MachineFlag",
+        "eventuser": "EventUser",
+        "작업자": "EventUser",
+        "사용자": "EventUser",
+    }
+    return mapping.get(key, str(h or "").strip())
+
+
+@router.post("/processes/excel-upload")
+async def upload_process_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    filename = (file.filename or "").lower()
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="빈 파일입니다.")
+
+    parsed_rows: list[dict] = []
+    if filename.endswith((".xlsx", ".xlsm")):
+        try:
+            from openpyxl import load_workbook
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="서버에 openpyxl 패키지가 설치되어 있지 않습니다. `pip install openpyxl` 실행 후 다시 시도하세요.",
+            ) from exc
+
+        wb = load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb.active
+        all_rows = list(ws.iter_rows(values_only=True))
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="엑셀 시트에 데이터가 없습니다.")
+        headers = [_normalize_header(h) for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(v is not None and str(v).strip() != "" for v in r):
+                continue
+            parsed_rows.append(dict(zip(headers, r)))
+    elif filename.endswith(".csv"):
+        text_content = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text_content))
+        if not reader.fieldnames:
+            raise HTTPException(status_code=400, detail="CSV 헤더가 없습니다.")
+        for r in reader:
+            if not any(v is not None and str(v).strip() != "" for v in r.values()):
+                continue
+            parsed_rows.append({_normalize_header(k): v for k, v in r.items()})
+    else:
+        raise HTTPException(status_code=400, detail="지원하는 파일 형식은 .xlsx, .xlsm, .csv 입니다.")
+
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            process_val = int(float(str(row.get("Process", "")).strip()))
+            name_val = str(row.get("Name", "")).strip()
+            work_val = str(row.get("Work", "")).strip()
+            type_val = str(row.get("Type", "")).strip()
+            flag_raw = str(row.get("MachineFlag", "N")).strip().upper()
+            flag_val = "Y" if flag_raw in ("Y", "YES", "1", "TRUE") else "N"
+            user_val = str(row.get("EventUser") or event_user).strip() or event_user
+
+            payload = ProcessSaveRequest(
+                Process=process_val,
+                Name=name_val,
+                Work=work_val,
+                Type=type_val,
+                MachineFlag=flag_val,
+                EventUser=user_val,
+            )
+            mes_service.save_process(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+
+    return {
+        "ok": len(errors) == 0,
+        "total": len(parsed_rows),
+        "saved": saved,
+        "failed": len(errors),
+        "errors": errors,
+    }
+
+
+@router.get("/routings")
+def list_routings(db: Session = Depends(get_db)):
+    return [
+        {"Routing": r.Routing, "Name": r.Name}
+        for r in db.query(Routing).order_by(Routing.Routing.asc()).all()
+    ]
+
+
+@router.get("/routing-processes")
+def list_routing_processes(
+    routing: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+    q = db.query(RoutingProcess)
+    if routing is not None:
+        q = q.filter(RoutingProcess.Routing == routing)
+    rows = q.order_by(RoutingProcess.Routing.asc(), RoutingProcess.RoutingNo.asc()).all()
+    return [
+        {
+            "RoutingNo": r.RoutingNo,
+            "Routing": r.Routing,
+            "Process": r.Process,
+            "ProcessName": procs.get(r.Process, str(r.Process)),
+            "Work": r.Work,
+            "PrevNo": r.PrevNo,
+            "NextNo": r.NextNo,
+            "ReworkNo": r.ReworkNo,
+            "PlanLeadTime": r.PlanLeadTime,
+        }
+        for r in rows
+    ]
+
+
+def _build_excel_template(sheet_name: str, filename_stem: str, headers: list[str], sample: list):
+    try:
+        from openpyxl import Workbook
+
+        wb = Workbook()
+        ws = wb.active
+        ws.title = sheet_name
+        ws.append(headers)
+        ws.append(sample)
+        buf = io.BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        return StreamingResponse(
+            buf,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={"Content-Disposition": f'attachment; filename="{filename_stem}.xlsx"'},
+        )
+    except ImportError:
+        text_buf = io.StringIO()
+        writer = csv.writer(text_buf)
+        writer.writerow(headers)
+        writer.writerow(sample)
+        return StreamingResponse(
+            io.BytesIO(text_buf.getvalue().encode("utf-8-sig")),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="{filename_stem}.csv"'},
+        )
+
+
+def _parse_upload_rows(filename: str, raw: bytes, header_map: dict[str, str]) -> list[dict]:
+    if not raw:
+        raise HTTPException(status_code=400, detail="빈 파일입니다.")
+
+    def norm(h: object) -> str:
+        key = str(h or "").strip().lower().replace(" ", "")
+        return header_map.get(key, str(h or "").strip())
+
+    parsed_rows: list[dict] = []
+    fname = (filename or "").lower()
+    if fname.endswith((".xlsx", ".xlsm")):
+        try:
+            from openpyxl import load_workbook
+        except ImportError as exc:
+            raise HTTPException(
+                status_code=500,
+                detail="서버에 openpyxl 패키지가 설치되어 있지 않습니다. `pip install openpyxl` 실행 후 다시 시도하세요.",
+            ) from exc
+
+        wb = load_workbook(io.BytesIO(raw), data_only=True)
+        ws = wb.active
+        all_rows = list(ws.iter_rows(values_only=True))
+        if not all_rows:
+            raise HTTPException(status_code=400, detail="엑셀 시트에 데이터가 없습니다.")
+        headers = [norm(h) for h in all_rows[0]]
+        for r in all_rows[1:]:
+            if not any(v is not None and str(v).strip() != "" for v in r):
+                continue
+            parsed_rows.append(dict(zip(headers, r)))
+    elif fname.endswith(".csv"):
+        text_content = raw.decode("utf-8-sig", errors="replace")
+        reader = csv.DictReader(io.StringIO(text_content))
+        if not reader.fieldnames:
+            raise HTTPException(status_code=400, detail="CSV 헤더가 없습니다.")
+        for r in reader:
+            if not any(v is not None and str(v).strip() != "" for v in r.values()):
+                continue
+            parsed_rows.append({norm(k): v for k, v in r.items()})
+    else:
+        raise HTTPException(status_code=400, detail="지원하는 파일 형식은 .xlsx, .xlsm, .csv 입니다.")
+    return parsed_rows
+
+
+def _cell_str(row: dict, key: str, default: str = "") -> str:
+    val = row.get(key)
+    if val is None:
+        return default
+    return str(val).strip()
+
+
+# ---------- 관리번호 (dbo.Management) ----------
+_MGMT_HEADER_MAP = {
+    "management": "Management", "관리번호": "Management",
+    "name": "Name", "제품명": "Name", "품목명": "Name",
+    "routing": "Routing", "라우팅": "Routing",
+    "customer": "Customer", "고객": "Customer", "고객사": "Customer", "고객명": "Customer",
+    "memory": "Memory", "메모리": "Memory",
+    "pcb": "PCB",
+    "lens": "Lens", "렌즈": "Lens",
+    "battery": "Battery", "배터리": "Battery",
+    "cpu": "CPU",
+    "screen": "Screen", "화면": "Screen", "디스플레이": "Screen",
+    "lotsize": "LotSize", "로트사이즈": "LotSize", "lot크기": "LotSize",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/managements")
+def list_managements(
+    management: str = Query("전체", description="dbo.Management_Select @Management"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.select_managements(db, management=management)
+
+
+@router.post("/managements")
+def save_management(payload: ManagementSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_management(db, payload)
+
+
+@router.post("/managements/bulk")
+def save_managements_bulk(payload: ManagementBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_management(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Management": row.Management, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Management": row.Management, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/managements/excel-template")
+def download_management_template():
+    headers = ["Management", "Name", "Routing", "Customer", "Memory", "PCB", "Lens", "Battery", "CPU", "Screen", "LotSize", "EventUser"]
+    sample = ["", "샘플스마트폰", 100, "삼성", "256G", "HDI", "DUAL", "4000mAh", "Snapdragon", "6.1", 100, "SYSTEM"]
+    return _build_excel_template("Management", "management_template", headers, sample)
+
+
+@router.post("/managements/excel-upload")
+async def upload_management_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    parsed_rows = _parse_upload_rows(file.filename or "", raw, _MGMT_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            routing_raw = _cell_str(row, "Routing")
+            lot_raw = _cell_str(row, "LotSize", "100")
+            payload = ManagementSaveRequest(
+                Management=_cell_str(row, "Management"),
+                Name=_cell_str(row, "Name"),
+                Routing=int(float(routing_raw)),
+                Customer=_cell_str(row, "Customer"),
+                Memory=_cell_str(row, "Memory"),
+                PCB=_cell_str(row, "PCB"),
+                Lens=_cell_str(row, "Lens"),
+                Battery=_cell_str(row, "Battery"),
+                CPU=_cell_str(row, "CPU"),
+                Screen=_cell_str(row, "Screen"),
+                LotSize=int(float(lot_raw)),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_management(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/managements/{management_code}")
+def delete_management(management_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_management(db, management_code=management_code)
+
+
+@router.get("/employees")
+def list_employees(db: Session = Depends(get_db)):
+    return [
+        {"Employee": e.Employee, "Name": e.Name, "Process": e.Process, "Status": e.Status}
+        for e in db.query(Employee).order_by(Employee.Employee.asc()).all()
+    ]
+
+
+# ---------- 불량코드 (dbo.Defect) ----------
+_DEFECT_HEADER_MAP = {
+    "defect": "Defect", "불량": "Defect", "불량코드": "Defect",
+    "name": "Name", "불량명": "Name", "이름": "Name",
+    "process": "Process", "공정": "Process", "공정코드": "Process",
+    "sortseq": "SortSeq", "순서": "SortSeq", "정렬순서": "SortSeq",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/defects")
+def list_defects(
+    process: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    return mes_service.list_defects(db, process=process)
+
+
+@router.post("/defects")
+def save_defect(payload: DefectSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_defect(db, payload)
+
+
+@router.post("/defects/bulk")
+def save_defects_bulk(payload: DefectBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_defect(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Defect": row.Defect, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Defect": row.Defect, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/defects/excel-template")
+def download_defect_template():
+    headers = ["Defect", "Name", "Process", "SortSeq", "EventUser"]
+    sample = ["D999", "샘플 불량", 20, 99, "SYSTEM"]
+    return _build_excel_template("Defect", "defect_template", headers, sample)
+
+
+@router.post("/defects/excel-upload")
+async def upload_defect_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    parsed_rows = _parse_upload_rows(file.filename or "", raw, _DEFECT_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            proc_raw = _cell_str(row, "Process")
+            proc_val = int(float(proc_raw)) if proc_raw != "" else None
+            seq_raw = _cell_str(row, "SortSeq", "0")
+            payload = DefectSaveRequest(
+                Defect=_cell_str(row, "Defect"),
+                Name=_cell_str(row, "Name"),
+                Process=proc_val,
+                SortSeq=int(float(seq_raw)) if seq_raw != "" else 0,
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_defect(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/defects/{defect_code}")
+def delete_defect(defect_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_defect(db, defect_code=defect_code)
+
+
+# ---------- 알람코드 (dbo.Alarm) ----------
+_ALARM_HEADER_MAP = {
+    "alarm": "Alarm", "알람": "Alarm", "알람코드": "Alarm",
+    "name": "Name", "알람명": "Name", "이름": "Name",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/alarms")
+def list_alarms(db: Session = Depends(get_db)):
+    return mes_service.list_alarms(db)
+
+
+@router.post("/alarms")
+def save_alarm(payload: AlarmSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_alarm(db, payload)
+
+
+@router.post("/alarms/bulk")
+def save_alarms_bulk(payload: AlarmBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_alarm(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Alarm": row.Alarm, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Alarm": row.Alarm, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/alarms/excel-template")
+def download_alarm_template():
+    headers = ["Alarm", "Name", "EventUser"]
+    sample = ["A999", "샘플 알람", "SYSTEM"]
+    return _build_excel_template("Alarm", "alarm_template", headers, sample)
+
+
+@router.post("/alarms/excel-upload")
+async def upload_alarm_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    raw = await file.read()
+    parsed_rows = _parse_upload_rows(file.filename or "", raw, _ALARM_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = AlarmSaveRequest(
+                Alarm=_cell_str(row, "Alarm"),
+                Name=_cell_str(row, "Name"),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_alarm(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/alarms/{alarm_code}")
+def delete_alarm(alarm_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_alarm(db, alarm_code=alarm_code)
+
+
+@router.get("/specs")
+def list_specs(db: Session = Depends(get_db)):
+    return [
+        {"Spec": s.Spec, "Name": s.Name, "Type": s.Type, "COMBO": s.COMBO}
+        for s in db.query(Spec).order_by(Spec.Spec.asc()).all()
+    ]
+
+
+@router.get("/management-specs")
+def list_management_specs(
+    management: str = Query(...),
+    process: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    specs = {s.Spec: s for s in db.query(Spec).all()}
+    q = db.query(ManagementSpec).filter(ManagementSpec.Management == management)
+    if process is not None:
+        q = q.filter(ManagementSpec.Process == process)
+    rows = q.order_by(ManagementSpec.Process.asc(), ManagementSpec.Spec.asc()).all()
+    return [
+        {
+            "Management": r.Management,
+            "Process": r.Process,
+            "Spec": r.Spec,
+            "SpecName": specs[r.Spec].Name if r.Spec in specs else str(r.Spec),
+            "SpecType": specs[r.Spec].Type if r.Spec in specs else "",
+            "COMBO": specs[r.Spec].COMBO if r.Spec in specs else "",
+            "Value": r.Value,
+            "Min": float(r.Min),
+            "Max": float(r.Max),
+        }
+        for r in rows
+    ]
+
+
+@router.get("/warehouses")
+def list_warehouses(db: Session = Depends(get_db)):
+    return [
+        {
+            "WhereHouse": w.WhereHouse,
+            "Name": w.Name,
+            "Type": w.Type,
+            "Factory": w.Factory,
+            "Line": w.Line,
+        }
+        for w in db.query(WhereHouse).order_by(WhereHouse.WhereHouse.asc()).all()
+    ]
+
+
+@router.get("/inventory")
+def list_inventory(
+    where_house: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    materials = {m.Material: m.Name for m in db.query(Material).all()}
+    whs = {w.WhereHouse: w.Name for w in db.query(WhereHouse).all()}
+    q = db.query(MaterialInventory)
+    if where_house:
+        q = q.filter(MaterialInventory.WhereHouse == where_house)
+    rows = q.order_by(MaterialInventory.WhereHouse.asc(), MaterialInventory.Material.asc()).all()
+    return [
+        {
+            "WhereHouse": r.WhereHouse,
+            "WhereHouseName": whs.get(r.WhereHouse, r.WhereHouse),
+            "Material": r.Material,
+            "MaterialName": materials.get(r.Material, r.Material),
+            "Status": r.Status,
+            "Qty": r.Qty,
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/bom")
+def list_bom(
+    management: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    materials = {m.Material: m.Name for m in db.query(Material).all()}
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+    q = db.query(BillOfMaterial)
+    if management:
+        q = q.filter(BillOfMaterial.Management == management)
+    rows = q.order_by(BillOfMaterial.Management.asc(), BillOfMaterial.Seq.asc()).all()
+    return [
+        {
+            "Management": r.Management,
+            "Seq": r.Seq,
+            "Level": r.Level,
+            "Parents": r.Parents,
+            "Material": r.Material,
+            "MaterialName": materials.get(r.Material, r.Material),
+            "Process": r.Process,
+            "ProcessName": procs.get(r.Process, "-" if r.Process == 0 else str(r.Process)),
+            "Qty": r.Qty,
+        }
+        for r in rows
+    ]

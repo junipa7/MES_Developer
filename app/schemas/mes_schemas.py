@@ -1,0 +1,148 @@
+"""MESDB Pydantic 요청/응답 스키마 정의."""
+from datetime import date, datetime
+from typing import Optional
+from pydantic import BaseModel, Field
+
+
+# ---------- 투입계획 (InputPlan) ----------
+class InputPlanSaveRequest(BaseModel):
+    PlanID: int = 0
+    PlanDate: date = Field(default_factory=date.today)
+    Management: str = Field(..., min_length=1, max_length=50)
+    PlanQty: int = Field(..., gt=0)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class LotCreateRequest(BaseModel):
+    PlanID: int = Field(..., gt=0)
+    Factory: int = Field(..., gt=0)
+    Line: int = Field(..., gt=0)
+    MaxLotQty: int = Field(1, gt=0, le=100)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+# ---------- LOT 공정 실적 및 중지/해제 ----------
+class DefectEntry(BaseModel):
+    Defect: str = Field(..., max_length=50)
+    Qty: int = Field(..., ge=0)
+
+
+class LotProcessRunRequest(BaseModel):
+    Lot: str = Field(..., max_length=50)
+    RoutingNo: int = Field(..., gt=0)
+    Machine: str = Field("", max_length=50)
+    Defects: list[DefectEntry] = Field(default_factory=list)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class LotStopRequest(BaseModel):
+    Lot: str = Field(..., max_length=50)
+    Seq: int = Field(..., gt=0)
+    Alarm: str = Field(..., max_length=50)
+    StopReason: str = Field(..., min_length=5, max_length=4000)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class LotReleaseRequest(BaseModel):
+    StopID: int = Field(..., gt=0)
+    ReleaseReason: str = Field(..., min_length=1, max_length=4000)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class SpecEntry(BaseModel):
+    Spec: int = Field(..., gt=0)
+    Result: str = Field(..., max_length=50)
+    Judgment: str = Field(..., pattern="^(OK|NG)$")
+
+
+class SpecResultSaveRequest(BaseModel):
+    Lot: str = Field(..., max_length=50)
+    Seq: int = Field(..., gt=0)
+    Specs: list[SpecEntry] = Field(..., min_length=1)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+# ---------- 설비 중지/해제 ----------
+class MachineStopRequest(BaseModel):
+    Machine: str = Field(..., max_length=50)
+    StopCode: str = Field(..., max_length=50)  # '설비고장', '설비보전'
+    StopReason: str = Field(..., min_length=5, max_length=4000)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class MachineReleaseRequest(BaseModel):
+    StopID: int = Field(..., gt=0)
+    ReleaseReason: str = Field(..., min_length=1, max_length=4000)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+# ---------- 공정 관리 (dbo.Process) ----------
+class ProcessSaveRequest(BaseModel):
+    Process: int = Field(..., ge=1, le=32767)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Work: str = Field(..., min_length=1, max_length=50)
+    Type: str = Field(..., min_length=1, max_length=50)
+    MachineFlag: str = Field("N", pattern="^[YN]$")
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class ProcessBulkSaveRequest(BaseModel):
+    rows: list[ProcessSaveRequest]
+
+
+# ---------- 공장 관리 (dbo.Factory) ----------
+class FactorySaveRequest(BaseModel):
+    Factory: int = Field(..., ge=1, le=32767)
+    Name: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class FactoryBulkSaveRequest(BaseModel):
+    rows: list[FactorySaveRequest]
+
+
+# ---------- 관리번호 (dbo.Management) ----------
+class ManagementSaveRequest(BaseModel):
+    Management: str = Field("", max_length=50)  # 신규 시 공백 허용(Management_Create 자동채번)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Routing: int = Field(..., ge=1)
+    Customer: str = Field(..., min_length=1, max_length=50)
+    Memory: str = Field("", max_length=50)
+    PCB: str = Field("", max_length=50)
+    Lens: str = Field("", max_length=50)
+    Battery: str = Field("", max_length=50)
+    CPU: str = Field("", max_length=50)
+    Screen: str = Field("", max_length=50)
+    LotSize: int = Field(..., ge=1, le=1000)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class ManagementBulkSaveRequest(BaseModel):
+    rows: list[ManagementSaveRequest]
+
+
+# ---------- 불량코드 (dbo.Defect) ----------
+class DefectSaveRequest(BaseModel):
+    Defect: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Process: Optional[int] = Field(None, ge=0, le=32767)
+    SortSeq: int = Field(0, ge=0, le=32767)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class DefectBulkSaveRequest(BaseModel):
+    rows: list[DefectSaveRequest]
+
+
+# ---------- 알람코드 (dbo.Alarm) ----------
+class AlarmSaveRequest(BaseModel):
+    Alarm: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class AlarmBulkSaveRequest(BaseModel):
+    rows: list[AlarmSaveRequest]
+
+
+
