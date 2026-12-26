@@ -19,7 +19,40 @@
      - `dbo.MachineStop_Stop` / `dbo.MachineStop_Release`
      - `dbo.SpecResult_Save`
    - `DB_TYPE=sqlite`로 전환하면 동일한 흐름을 Python으로 모사해 MSSQL 없이도 빠르게 UI/API를 테스트할 수 있습니다.
+## MSSQL Drive 확인
+```powershell
+.\.venv\Scripts\Activate.ps1                                                                                        
+python -c "import pyodbc; print(pyodbc.drivers())"
+```
 
+## Home위치에 .env 생성 방법
+
+```powershell
+# 애플리케이션 설정
+APP_NAME=MES Core Framework
+APP_ENV=development
+APP_HOST=0.0.0.0
+APP_PORT=8000
+
+# 데이터베이스 설정
+# 운영/실제 개발: mssql | 로컬 빠른 데모 테스트(MSSQL 미설치 시): sqlite
+DB_TYPE=mssql
+
+# MSSQL 연결 정보 (DB_TYPE=mssql 일 때 사용)
+MSSQL_SERVER={Database Server Address}
+MSSQL_PORT={Database Port number}
+MSSQL_DATABASE={Database Name}
+MSSQL_USER={Database Login ID}
+MSSQL_PASSWORD={Databse Login Password}
+MSSQL_DRIVER=ODBC Driver 18 for SQL Server
+MSSQL_TRUST_CERT=yes
+
+# SQLite 데모 DB 경로 (DB_TYPE=sqlite 일 때 사용)
+SQLITE_PATH=./mes_dev.db
+
+# CORS 허용 도메인 (쉼표 구분)
+CORS_ORIGINS=*
+```
 ## 실행 방법
 
 ```powershell
