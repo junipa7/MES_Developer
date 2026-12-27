@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20261225-5" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261227-1" />
 </head>
 
 <body>
@@ -102,6 +102,9 @@
             <button class="nav-item nav-sub-item" data-view="inventory">
               <span class="nav-dot"></span>창고별 자재재고 (Inventory)
             </button>
+            <button class="nav-item nav-sub-item" data-view="material-move">
+              <span class="nav-dot"></span>자재이동 (MaterialMove)
+            </button>
           </div>
         </div>
       </nav>
@@ -131,7 +134,20 @@
         </div>
       </header>
 
+      <!-- 멀티 탭 바 (최대 20개) -->
+      <div id="tab-bar" class="tab-bar" aria-label="열린 화면 탭">
+        <div id="tab-list" class="tab-list" role="tablist"></div>
+        <div class="tab-bar-actions">
+          <span id="tab-count" class="tab-count-badge" title="열린 탭 수 / 최대 탭 수">0 / 20</span>
+          <button type="button" id="btn-close-all-tabs" class="btn-tab-action" title="모든 탭 닫기">모두 닫기</button>
+        </div>
+      </div>
+
       <main class="content">
+        <div id="no-tabs-state" class="no-tabs-state hidden">
+          <p>열린 탭이 없습니다.</p>
+          <span>좌측 메뉴를 선택하면 새 탭이 열립니다. (최대 20개)</span>
+        </div>
         <!-- 1. 대시보드 -->
         <section id="view-dashboard" class="view active">
           <div class="kpi-grid">
@@ -379,7 +395,79 @@
           </article>
         </section>
 
-        <!-- 5-2. 관리번호별 BOM (dbo.BillOfMaterial Spreadsheet) -->
+        <!-- 5-2. 자재이동 (dbo.MaterialMove) -->
+        <section id="view-material-move" class="view">
+          <div class="toolbar" style="flex-wrap: wrap;">
+            <div class="filter-group" style="flex-wrap: wrap;">
+              <label for="mm-from-wh">이동전 창고</label>
+              <select id="mm-from-wh"></select>
+              <label for="mm-to-wh">이동후 창고</label>
+              <select id="mm-to-wh"></select>
+              <label for="mm-mgmt">대상기종</label>
+              <select id="mm-mgmt"></select>
+              <button type="button" id="btn-mm-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <label for="mm-sets" style="font-size:12px;font-weight:600;color:var(--muted);">세트수</label>
+              <input id="mm-sets" type="number" min="1" value="1" style="width:72px;" />
+              <button type="button" id="btn-mm-apply-sets" class="btn btn-secondary">소요량 반영</button>
+              <label for="mm-user" style="font-size:12px;font-weight:600;color:var(--muted);">작업자</label>
+              <input id="mm-user" type="text" value="SYSTEM" style="width:96px;" />
+              <button type="button" id="btn-mm-save" class="btn btn-success">저장</button>
+            </div>
+          </div>
+
+          <article class="panel sheet-panel" style="margin-bottom: 16px;">
+            <div class="panel-header">
+              <h2>BOM 자재 목록 (ROH 전용) · 이동 수량 입력 <span id="mm-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">ROH(원자재)만 표시됩니다 · 이동전 재고보다 큰 수량을 입력하면 오류가 표시됩니다 (SP: dbo.MaterialMove_Moving)</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="mm-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-num">#</th>
+                    <th style="width: 60px;">Level</th>
+                    <th style="min-width: 120px;">자재코드</th>
+                    <th style="min-width: 160px;">자재명</th>
+                    <th style="width: 82px;">자재종류</th>
+                    <th style="min-width: 120px;">투입공정</th>
+                    <th style="width: 85px;">BOM 소요량</th>
+                    <th style="width: 100px;">이동전 재고</th>
+                    <th style="width: 100px;">이동후 재고</th>
+                    <th style="width: 120px;">이동 수량 (입력)</th>
+                  </tr>
+                </thead>
+                <tbody id="mm-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>최근 자재이동 이력 (dbo.MaterialMove)</h2>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>MoveID</th>
+                    <th>이동시각</th>
+                    <th>자재코드</th>
+                    <th>자재명</th>
+                    <th>수량</th>
+                    <th>이동전 창고</th>
+                    <th>이동후 창고</th>
+                    <th>작업자</th>
+                  </tr>
+                </thead>
+                <tbody id="mm-history-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 5-3. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: BillOfMaterial Tree 구조) -->
         <section id="view-bom" class="view">
           <div class="toolbar">
             <div class="filter-group">
@@ -390,6 +478,8 @@
               <button id="btn-bom-search" class="btn btn-secondary">조회</button>
             </div>
             <div class="sheet-actions">
+              <button type="button" id="btn-bom-expand-all" class="btn btn-secondary">전체 펼치기</button>
+              <button type="button" id="btn-bom-collapse-all" class="btn btn-secondary">전체 접기</button>
               <button id="btn-bom-add" class="btn btn-primary">+ 추가</button>
               <button id="btn-bom-save" class="btn btn-success">저장</button>
               <button id="btn-bom-delete" class="btn btn-danger">삭제</button>
@@ -399,33 +489,45 @@
             </div>
           </div>
 
-          <article class="panel sheet-panel">
-            <div class="panel-header">
-              <h2>dbo.BillOfMaterial 스프레드시트 <span id="bom-row-count" class="count-pill">0건</span></h2>
-              <span class="sheet-hint">PK: (관리번호, Seq) · SP: BillOfMaterial_Treeview / Save / Delete</span>
-            </div>
-            <div class="table-wrap">
-              <table class="spreadsheet-table" id="bom-sheet-table">
-                <thead>
-                  <tr>
-                    <th class="col-check"><input type="checkbox" id="bom-check-all" title="전체 선택" /></th>
-                    <th class="col-num">#</th>
-                    <th style="min-width: 140px;">관리번호 (Management)</th>
-                    <th style="width: 75px;">Seq</th>
-                    <th style="width: 70px;">Level</th>
-                    <th style="min-width: 130px;">상위코드 (Parents)</th>
-                    <th style="min-width: 180px;">자재코드 (Material)</th>
-                    <th style="min-width: 150px;">투입공정 (Process)</th>
-                    <th style="width: 85px;">소요량 (Qty)</th>
-                    <th style="width: 110px;">작업자</th>
-                    <th style="width: 140px;">수정일시</th>
-                    <th style="width: 90px;">행 상태</th>
-                  </tr>
-                </thead>
-                <tbody id="bom-sheet-tbody"></tbody>
-              </table>
-            </div>
-          </article>
+          <div class="bom-split-layout">
+            <!-- 좌측: 관리번호 사양 (종/세로 표시) -->
+            <article class="panel bom-spec-panel">
+              <div class="panel-header">
+                <h2>관리번호 사양</h2>
+              </div>
+              <div id="bom-spec-body" class="bom-spec-body">
+                <div class="empty-state">관리번호를 선택하면 사양이 세로로 표시됩니다.</div>
+              </div>
+            </article>
+
+            <!-- 우측: dbo.BillOfMaterial Tree 구조 -->
+            <article class="panel sheet-panel bom-tree-panel">
+              <div class="panel-header">
+                <h2>dbo.BillOfMaterial Tree <span id="bom-row-count" class="count-pill">0건</span></h2>
+                <span class="sheet-hint">트리 노드를 접거나 펼치고, 셀을 직접 수정한 뒤 [저장]을 누르세요 (SP: BillOfMaterial_Treeview / Save / Delete)</span>
+              </div>
+              <div class="table-wrap">
+                <table class="spreadsheet-table bom-tree-table" id="bom-sheet-table">
+                  <thead>
+                    <tr>
+                      <th class="col-check"><input type="checkbox" id="bom-check-all" title="전체 선택" /></th>
+                      <th class="col-num">#</th>
+                      <th style="min-width: 270px;">BOM 구조 (Tree · Material)</th>
+                      <th style="width: 90px;">자재종류</th>
+                      <th style="width: 66px;">Level</th>
+                      <th style="min-width: 115px;">상위코드 (Parents)</th>
+                      <th style="min-width: 140px;">투입공정 (Process)</th>
+                      <th style="width: 78px;">소요량</th>
+                      <th style="width: 95px;">작업자</th>
+                      <th style="width: 105px;">수정일시</th>
+                      <th style="width: 78px;">행 상태</th>
+                    </tr>
+                  </thead>
+                  <tbody id="bom-sheet-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
         </section>
 
         <!-- 6. 공장 관리 (dbo.Factory Spreadsheet) -->
@@ -527,6 +629,7 @@
               <button id="btn-mgmt-search" class="btn btn-secondary">조회</button>
             </div>
             <div class="sheet-actions">
+              <button type="button" id="btn-mgmt-bom" class="btn btn-secondary">BOM</button>
               <button id="btn-mgmt-add" class="btn btn-primary">+ 추가</button>
               <button id="btn-mgmt-save" class="btn btn-success">저장</button>
               <button id="btn-mgmt-delete" class="btn btn-danger">삭제</button>
@@ -875,9 +978,9 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/js/logger.js?v=20261225-5"></script>
-  <script src="/static/js/api.js?v=20261225-5"></script>
-  <script src="/static/js/app.js?v=20261225-5"></script>
+  <script src="/static/js/logger.js?v=20261227-5"></script>
+  <script src="/static/js/api.js?v=20261227-5"></script>
+  <script src="/static/js/app.js?v=20261227-5"></script>
 </body>
 
 </html>

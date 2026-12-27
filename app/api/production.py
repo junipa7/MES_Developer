@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.models.mes_models import Factory, Line, Machine, MachineStop, Process, ProcessResult
+from app.models.mes_models import Factory, Line, Machine, MachineStop, Process, ProcessResult, Spec, SpecResult
 from app.schemas.mes_schemas import (
     LotProcessRunRequest,
     MachineReleaseRequest,
@@ -19,6 +19,32 @@ router = APIRouter(prefix="/api", tags=["Process & Machine"])
 @router.post("/lots/run")
 def run_lot_process(payload: LotProcessRunRequest, db: Session = Depends(get_db)):
     return mes_service.run_lot_process(db, payload)
+
+
+@router.get("/spec-results")
+def list_spec_results(
+    lot: str = Query(...),
+    seq: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    specs = {s.Spec: s.Name for s in db.query(Spec).all()}
+    q = db.query(SpecResult).filter(SpecResult.Lot == lot)
+    if seq is not None:
+        q = q.filter(SpecResult.Seq == seq)
+    rows = q.order_by(SpecResult.Seq.asc(), SpecResult.Spec.asc()).all()
+    return [
+        {
+            "Lot": r.Lot,
+            "Seq": r.Seq,
+            "Spec": r.Spec,
+            "SpecName": specs.get(r.Spec, str(r.Spec)),
+            "Result": r.Result,
+            "Judgment": r.Judgment,
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+            "EventUser": r.EventUser,
+        }
+        for r in rows
+    ]
 
 
 @router.post("/spec-results")

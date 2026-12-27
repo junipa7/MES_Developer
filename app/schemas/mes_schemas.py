@@ -174,5 +174,22 @@ class BomBulkSaveRequest(BaseModel):
     rows: list[BomSaveRequest]
 
 
+# ---------- 자재이동 (dbo.MaterialMove) ----------
+class MaterialMoveItem(BaseModel):
+    Material: str = Field(..., min_length=1, max_length=50)
+    Qty: int = Field(..., gt=0)
+
+
+class MaterialMoveExecuteRequest(BaseModel):
+    WhereHouse: str = Field(..., min_length=1, max_length=50)
+    MoveHouse: str = Field(..., min_length=1, max_length=50)
+    Management: str = Field(..., min_length=1, max_length=50)
+    Status: str = Field("정상", max_length=50)
+    MoveStatus: str = Field("정상", max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+    items: list[MaterialMoveItem] = Field(..., min_length=1)
+
+
+
 
 

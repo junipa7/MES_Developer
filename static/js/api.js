@@ -96,7 +96,10 @@ function _extractKeys(method, path, reqBody, resData) {
   }
 
   // 2) 일괄 저장 (rows 배열) Key 요약 추출
-  if (reqBody && Array.isArray(reqBody.rows) && reqBody.rows.length > 0) {
+  if (reqBody && Array.isArray(reqBody.items) && reqBody.items.length > 0 && reqBody.WhereHouse && reqBody.MoveHouse) {
+    parts.push(`${reqBody.WhereHouse}→${reqBody.MoveHouse}`);
+    parts.push(_formatKeyList("Material", reqBody.items.map((it) => `${it.Material}(${it.Qty})`)));
+  } else if (reqBody && Array.isArray(reqBody.rows) && reqBody.rows.length > 0) {
     const sampleRow = reqBody.rows[0] || {};
     if ("WhereHouse" in sampleRow && "Material" in sampleRow && "Status" in sampleRow) {
       const vals = reqBody.rows.map((r) => `${r.WhereHouse}/${r.Material}/${r.Status}`);
@@ -423,6 +426,17 @@ const api = {
       "UPLOAD BOM",
       file
     ),
+  getBomMaterialsForMove: (whereHouse, moveHouse, management) => {
+    const qs = new URLSearchParams({
+      where_house: whereHouse,
+      move_house: moveHouse,
+      management,
+    });
+    return api.request(`/api/material-moves/bom-materials?${qs.toString()}`);
+  },
+  executeMaterialMoves: (body) =>
+    api.request("/api/material-moves/execute", { method: "POST", body: JSON.stringify(body) }),
+  getMaterialMoves: (limit = 50) => api.request(`/api/material-moves?limit=${limit}`),
 
   // 투입계획 / LOT
   getInputPlans: () => api.request("/api/input-plans"),

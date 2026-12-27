@@ -37,6 +37,7 @@ from app.schemas.mes_schemas import (
     ManagementSaveRequest,
     MaterialInventoryBulkSaveRequest,
     MaterialInventorySaveRequest,
+    MaterialMoveExecuteRequest,
     ProcessBulkSaveRequest,
     ProcessSaveRequest,
 )
@@ -967,3 +968,37 @@ async def upload_bom_excel(
 @router.delete("/bom/{management}/{seq}")
 def delete_bom(management: str, seq: int, db: Session = Depends(get_db)):
     return mes_service.delete_bom(db, management=management, seq=seq)
+
+
+# ---------- 자재이동 (dbo.MaterialMove) ----------
+@router.get("/material-moves/bom-materials")
+def get_bom_materials_for_move(
+    where_house: str = Query(..., description="이동전 창고코드"),
+    move_house: str = Query(..., description="이동후 창고코드"),
+    management: str = Query(..., description="대상기종 (관리번호)"),
+    status: str = Query("정상"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_bom_materials_for_move(
+        db,
+        where_house=where_house,
+        move_house=move_house,
+        management=management,
+        status=status,
+    )
+
+
+@router.post("/material-moves/execute")
+def execute_material_moves(
+    payload: MaterialMoveExecuteRequest,
+    db: Session = Depends(get_db),
+):
+    return mes_service.execute_material_moves(db, payload)
+
+
+@router.get("/material-moves")
+def list_material_moves(
+    limit: int = Query(50, ge=1, le=500),
+    db: Session = Depends(get_db),
+):
+    return mes_service.list_material_moves(db, limit=limit)

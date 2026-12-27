@@ -7,6 +7,7 @@ const VIEW_META = {
   lots: { title: "LOT 추적 · 공정실적", subtitle: "LOT 상태, 공정실적 처리(Lot_Process_Run), 중지/해제" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  "material-move": { title: "자재이동 (dbo.MaterialMove)", subtitle: "이동전/이동후 창고 및 대상기종 선택 · BOM 자재 이동 (dbo.MaterialMove_Moving)" },
   bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
   factories: { title: "공장 관리 (dbo.Factory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   processes: { title: "공정 관리 (dbo.Process)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Process_Select / Save / Delete)" },
@@ -15,6 +16,36 @@ const VIEW_META = {
   alarms: { title: "알람코드 (dbo.Alarm)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Alarm_Save / Alarm_Delete)" },
 };
 
+const TAB_LABELS = {
+  dashboard: "대시보드",
+  plans: "투입계획",
+  lots: "LOT 추적·실적",
+  machines: "설비 모니터링",
+  inventory: "창고별 자재재고",
+  "material-move": "자재이동",
+  bom: "관리번호별 BOM",
+  factories: "공장 관리",
+  processes: "공정 관리",
+  managements: "관리번호",
+  defects: "불량코드",
+  alarms: "알람코드",
+};
+
+const TAB_FILTER_IDS = {
+  lots: ["lot-status-filter"],
+  machines: ["machine-factory-filter", "machine-status-filter"],
+  inventory: ["inv-wh-filter"],
+  "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
+  bom: ["bom-mgmt-filter"],
+  processes: ["proc-type-filter"],
+  managements: ["mgmt-code-filter"],
+  defects: ["defect-proc-filter"],
+};
+
+const MAX_TABS = 20;
+let openTabs = [];
+let activeTabId = null;
+let tabSeqCounter = 1;
 let currentView = "dashboard";
 
 function escapeHtml(value) {
@@ -74,13 +105,59 @@ async function checkHealth() {
   }
 }
 
-async function switchView(viewName) {
-  currentView = viewName;
+function saveActiveTabFilters() {
+  if (!activeTabId) return;
+  const tab = openTabs.find((t) => t.id === activeTabId);
+  if (!tab) return;
+  const ids = TAB_FILTER_IDS[tab.viewName] || [];
+  tab.filters = {};
+  ids.forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) tab.filters[id] = el.value;
+  });
+}
+
+function restoreTabFilters(tab) {
+  if (!tab?.filters) return;
+  Object.entries(tab.filters).forEach(([id, val]) => {
+    const el = document.getElementById(id);
+    if (el && Array.from(el.options || []).some((o) => o.value === val)) {
+      el.value = val;
+    }
+  });
+}
+
+function renderTabBar() {
+  const listEl = document.getElementById("tab-list");
+  const countEl = document.getElementById("tab-count");
+  const emptyEl = document.getElementById("no-tabs-state");
+  if (!listEl || !countEl) return;
+
+  countEl.textContent = `${openTabs.length} / ${MAX_TABS}`;
+  countEl.classList.toggle("limit-reached", openTabs.length >= MAX_TABS);
+  if (emptyEl) emptyEl.classList.toggle("hidden", openTabs.length > 0);
+
+  listEl.innerHTML = openTabs
+    .map((tab) => {
+      const isActive = tab.id === activeTabId;
+      return `
+        <div class="tab-item ${isActive ? "active" : ""}" role="tab" aria-selected="${isActive}" data-tab-id="${escapeHtml(tab.id)}" title="${escapeHtml(tab.title)}">
+          <span class="tab-title">${escapeHtml(tab.title)}</span>
+          <button type="button" class="tab-close" data-close-tab="${escapeHtml(tab.id)}" title="탭 닫기">×</button>
+        </div>`;
+    })
+    .join("");
+
+  const activeEl = listEl.querySelector(".tab-item.active");
+  if (activeEl) activeEl.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "nearest" });
+}
+
+function highlightSidebar(viewName) {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
   });
   document.querySelectorAll(".nav-group").forEach((group) => {
-    const hasActive = Boolean(group.querySelector(`.nav-item[data-view="${viewName}"]`));
+    const hasActive = Boolean(viewName && group.querySelector(`.nav-item[data-view="${viewName}"]`));
     group.classList.toggle("has-active", hasActive);
     if (hasActive) {
       group.classList.remove("collapsed");
@@ -88,27 +165,117 @@ async function switchView(viewName) {
       if (toggle) toggle.setAttribute("aria-expanded", "true");
     }
   });
-  document.querySelectorAll(".view").forEach((sec) => {
-    sec.classList.toggle("active", sec.id === `view-${viewName}`);
-  });
-  const meta = VIEW_META[viewName] || VIEW_META.dashboard;
-  document.getElementById("page-title").textContent = meta.title;
-  document.getElementById("page-subtitle").textContent = meta.subtitle;
-  if (typeof appLogger !== "undefined") {
-    appLogger.info("VIEW", `화면 전환 → ${meta.title} (${viewName})`);
-  }
-  await refreshCurrentView();
 }
 
-async function refreshCurrentView() {
+async function openTab(viewName, options = {}) {
+  if (openTabs.length >= MAX_TABS) {
+    const msg = `최대 ${MAX_TABS}개의 탭까지만 생성할 수 있습니다. 기존 탭을 닫은 후 다시 시도하세요.`;
+    toast(msg, "error");
+    if (typeof appLogger !== "undefined") {
+      appLogger.warn("TAB", msg, { keys: `OpenTabs=${openTabs.length}/${MAX_TABS}` });
+    }
+    return;
+  }
+
+  saveActiveTabFilters();
+
+  const baseTitle = TAB_LABELS[viewName] || VIEW_META[viewName]?.title || viewName;
+  const sameViewCount = openTabs.filter((t) => t.viewName === viewName).length;
+  const title = options.customTitle || (sameViewCount === 0 ? baseTitle : `${baseTitle} (${sameViewCount + 1})`);
+  const tab = {
+    id: `tab-${tabSeqCounter++}`,
+    viewName,
+    title,
+    filters: { ...(options.initialFilters || {}) },
+  };
+  openTabs.push(tab);
+  if (typeof appLogger !== "undefined") {
+    appLogger.info("TAB", `새 탭 생성: ${title}`, {
+      keys: options.logKey
+        ? `${options.logKey} · Tab=${openTabs.length}/${MAX_TABS}`
+        : `Tab=${openTabs.length}/${MAX_TABS} · View=${viewName}`,
+    });
+  }
+  await activateTab(tab.id);
+}
+
+async function activateTab(tabId) {
+  const tab = openTabs.find((t) => t.id === tabId);
+  if (!tab) return;
+
+  saveActiveTabFilters();
+  activeTabId = tab.id;
+  currentView = tab.viewName;
+
+  highlightSidebar(tab.viewName);
+  document.querySelectorAll(".view").forEach((sec) => {
+    sec.classList.toggle("active", sec.id === `view-${tab.viewName}`);
+  });
+  const meta = VIEW_META[tab.viewName] || VIEW_META.dashboard;
+  document.getElementById("page-title").textContent = tab.title;
+  document.getElementById("page-subtitle").textContent = meta.subtitle;
+  renderTabBar();
+  restoreTabFilters(tab);
+  await refreshCurrentView(tab.filters);
+  restoreTabFilters(tab);
+}
+
+async function closeTab(tabId) {
+  const idx = openTabs.findIndex((t) => t.id === tabId);
+  if (idx === -1) return;
+  const [closed] = openTabs.splice(idx, 1);
+
+  if (activeTabId === tabId) {
+    if (openTabs.length > 0) {
+      const nextTab = openTabs[Math.min(idx, openTabs.length - 1)];
+      activeTabId = null;
+      await activateTab(nextTab.id);
+      return;
+    }
+    activeTabId = null;
+    currentView = null;
+    highlightSidebar(null);
+    document.querySelectorAll(".view").forEach((sec) => sec.classList.remove("active"));
+    document.getElementById("page-title").textContent = "열린 탭 없음";
+    document.getElementById("page-subtitle").textContent = "좌측 메뉴를 선택하여 새 탭을 여세요";
+  }
+
+  renderTabBar();
+  if (typeof appLogger !== "undefined") {
+    appLogger.info("TAB", `탭 닫기: ${closed.title}`, { keys: `Tab=${openTabs.length}/${MAX_TABS}` });
+  }
+}
+
+function closeAllTabs() {
+  if (!openTabs.length) return;
+  openTabs = [];
+  activeTabId = null;
+  currentView = null;
+  highlightSidebar(null);
+  document.querySelectorAll(".view").forEach((sec) => sec.classList.remove("active"));
+  document.getElementById("page-title").textContent = "열린 탭 없음";
+  document.getElementById("page-subtitle").textContent = "좌측 메뉴를 선택하여 새 탭을 여세요";
+  renderTabBar();
+  if (typeof appLogger !== "undefined") {
+    appLogger.info("TAB", "모든 탭을 닫았습니다.", { keys: `Tab=0/${MAX_TABS}` });
+  }
+}
+
+async function switchView(viewName) {
+  await openTab(viewName);
+}
+
+async function refreshCurrentView(preferredFilters = {}) {
   try {
     await checkHealth();
+    if (!currentView) return;
     if (currentView === "dashboard") await loadDashboard();
     if (currentView === "plans") await loadPlans();
     if (currentView === "lots") await loadLots();
     if (currentView === "machines") await loadMachines();
     if (currentView === "inventory") await loadInventorySheet();
-    if (currentView === "bom") await loadBomSheet();
+    if (currentView === "material-move") await loadMaterialMoveView();
+    if (currentView === "bom") await loadBomSheet(preferredFilters["bom-mgmt-filter"]);
     if (currentView === "factories") await loadFactorySheet();
     if (currentView === "processes") await loadProcessSheet();
     if (currentView === "managements") await loadManagementSheet();
@@ -333,8 +500,8 @@ let bomManagementOptions = [];
 let bomMaterialOptions = [];
 let bomProcessOptions = [];
 
-async function loadBomSheet() {
-  await bomSheet.load();
+async function loadBomSheet(preferredMgmt) {
+  await bomSheet.load(preferredMgmt);
 }
 
 /* ---------- 6. 공장 관리 (dbo.Factory 스프레드시트) ---------- */
@@ -745,6 +912,7 @@ async function handleProcessExcelUpload(event) {
 /* ---------- 공통 스프레드시트 컨트롤러 ---------- */
 function createSimpleSheet(cfg) {
   let rows = [];
+  let activeRowIdx = -1;
 
   function render() {
     const tbody = document.getElementById(cfg.tbodyId);
@@ -903,6 +1071,14 @@ function createSimpleSheet(cfg) {
     });
 
     const tbody = document.getElementById(cfg.tbodyId);
+    tbody.addEventListener("focusin", (e) => {
+      const tr = e.target.closest("tr[data-idx]");
+      if (tr) activeRowIdx = Number(tr.dataset.idx);
+    });
+    tbody.addEventListener("click", (e) => {
+      const tr = e.target.closest("tr[data-idx]");
+      if (tr) activeRowIdx = Number(tr.dataset.idx);
+    });
     tbody.addEventListener("change", (e) => {
       const idx = Number(e.target.dataset.idx);
       if (Number.isNaN(idx) || !rows[idx]) return;
@@ -935,7 +1111,12 @@ function createSimpleSheet(cfg) {
     });
   }
 
-  return { load, bind };
+  return {
+    load,
+    bind,
+    getCheckedRows: () => rows.filter((r) => r._checked),
+    getActiveRow: () => (activeRowIdx >= 0 && activeRowIdx < rows.length ? rows[activeRowIdx] : null),
+  };
 }
 
 /* ---------- 7. 관리번호 (dbo.Management 스프레드시트) ---------- */
@@ -1278,23 +1459,437 @@ const inventorySheet = createSimpleSheet({
   uploadExcel: (file) => api.uploadInventoryExcel(file, "SYSTEM"),
 });
 
-/* ---------- 5-2. 관리번호별 BOM 시트 인스턴스 ---------- */
-const bomSheet = createSimpleSheet({
-  label: "dbo.BillOfMaterial",
-  tbodyId: "bom-sheet-tbody",
-  countId: "bom-row-count",
-  checkAllId: "bom-check-all",
-  filterId: "bom-mgmt-filter",
-  searchBtnId: "btn-bom-search",
-  addBtnId: "btn-bom-add",
-  saveBtnId: "btn-bom-save",
-  deleteBtnId: "btn-bom-delete",
-  uploadBtnId: "btn-bom-upload",
-  excelInputId: "bom-excel-input",
-  colSpan: 12,
-  emptyText: "조회된 BOM 데이터가 없습니다.",
-  focusSelector: '[data-field="Parents"]',
-  beforeLoad: async () => {
+/* ---------- 5-2. 자재이동 (dbo.MaterialMove) ---------- */
+let mmRows = [];
+let mmMetaLoaded = false;
+
+async function ensureMaterialMoveOptions() {
+  const [whs, mgmts] = await Promise.all([
+    api.getWarehouses(),
+    api.getManagements("전체"),
+  ]);
+  const fromSel = document.getElementById("mm-from-wh");
+  const toSel = document.getElementById("mm-to-wh");
+  const mgmtSel = document.getElementById("mm-mgmt");
+
+  const prevFrom = fromSel.value;
+  const prevTo = toSel.value;
+  const prevMgmt = mgmtSel.value;
+
+  const whOpts = whs
+    .map((w) => `<option value="${escapeHtml(w.WhereHouse)}">${escapeHtml(w.WhereHouse)} · ${escapeHtml(w.Name)} (${escapeHtml(w.Type)})</option>`)
+    .join("");
+  fromSel.innerHTML = whOpts;
+  toSel.innerHTML = whOpts;
+  mgmtSel.innerHTML = mgmts
+    .map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
+    .join("");
+
+  if (prevFrom && Array.from(fromSel.options).some((o) => o.value === prevFrom)) {
+    fromSel.value = prevFrom;
+  } else if (whs.length > 0) {
+    fromSel.value = whs[0].WhereHouse;
+  }
+
+  if (prevTo && Array.from(toSel.options).some((o) => o.value === prevTo)) {
+    toSel.value = prevTo;
+  } else if (whs.length > 1) {
+    toSel.value = whs[1].WhereHouse;
+  } else if (whs.length > 0) {
+    toSel.value = whs[0].WhereHouse;
+  }
+
+  if (prevMgmt && Array.from(mgmtSel.options).some((o) => o.value === prevMgmt)) {
+    mgmtSel.value = prevMgmt;
+  } else if (mgmts.length > 0) {
+    mgmtSel.value = mgmts[0].Management;
+  }
+  mmMetaLoaded = true;
+}
+
+async function loadMaterialMoveView() {
+  await ensureMaterialMoveOptions();
+  const fromWh = document.getElementById("mm-from-wh").value;
+  const toWh = document.getElementById("mm-to-wh").value;
+  const mgmt = document.getElementById("mm-mgmt").value;
+
+  const [bomItems, history] = await Promise.all([
+    fromWh && toWh && mgmt ? api.getBomMaterialsForMove(fromWh, toWh, mgmt) : Promise.resolve([]),
+    api.getMaterialMoves(30),
+  ]);
+  mmRows = bomItems.map((r) => ({ ...r, MoveQty: 0 }));
+  renderMaterialMoveTable();
+  renderMaterialMoveHistory(history);
+}
+
+function renderMaterialMoveTable() {
+  const tbody = document.getElementById("mm-sheet-tbody");
+  document.getElementById("mm-row-count").textContent = `${mmRows.length}건`;
+
+  if (!mmRows.length) {
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">선택한 기종의 BOM에 등록된 ROH(원자재)가 없습니다.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = mmRows
+    .map((r, idx) => {
+      const moveQty = Number(r.MoveQty) || 0;
+      const fromQty = Number(r.FromQty) || 0;
+      const hasQty = moveQty > 0;
+      const isShort = hasQty && moveQty > fromQty;
+      const rowCls = isShort ? "row-error" : hasQty ? "row-new" : "";
+      const lvCls = r.Level === 1 ? "bom-lv-1" : r.Level === 2 ? "bom-lv-2" : r.Level === 3 ? "bom-lv-3" : "bom-lv-deep";
+      return `
+        <tr class="${rowCls}" data-idx="${idx}">
+          <td class="col-num">${idx + 1}</td>
+          <td style="text-align:center;"><span class="bom-lv-badge ${lvCls}">${r.Level}</span></td>
+          <td class="sheet-cell-readonly mono">${escapeHtml(r.Material)}</td>
+          <td class="sheet-cell-readonly">${escapeHtml(r.MaterialName)}</td>
+          <td class="sheet-cell-readonly" style="text-align:center;"><span class="badge badge-idle">${escapeHtml(r.MaterialType || "-")}</span></td>
+          <td class="sheet-cell-readonly">${escapeHtml(r.ProcessName)}</td>
+          <td class="sheet-cell-readonly mono" style="text-align:right;">${Number(r.BomQty).toLocaleString()}</td>
+          <td class="sheet-cell-readonly mono" style="text-align:right;font-weight:700;color:${fromQty > 0 ? "var(--text)" : "var(--muted)"};">${fromQty.toLocaleString()}</td>
+          <td class="sheet-cell-readonly mono" style="text-align:right;">${Number(r.ToQty).toLocaleString()}</td>
+          <td>
+            <input type="number" min="0" class="sheet-cell-input mono mm-qty-input"
+              data-idx="${idx}" value="${escapeHtml(r.MoveQty)}" style="text-align:right;" />
+            ${isShort ? `<span class="mm-error-text">재고 부족 (${fromQty.toLocaleString()} &lt; ${moveQty.toLocaleString()})</span>` : ""}
+          </td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function renderMaterialMoveHistory(history) {
+  const tbody = document.getElementById("mm-history-tbody");
+  if (!history.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-state">자재이동 이력이 없습니다.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = history
+    .map(
+      (h) => `
+      <tr>
+        <td class="mono">${h.MoveID}</td>
+        <td class="mono">${fmtTime(h.MoveTime)}</td>
+        <td class="mono">${escapeHtml(h.Material)}</td>
+        <td>${escapeHtml(h.MaterialName)}</td>
+        <td class="mono"><strong>${escapeHtml(h.Qty)}</strong></td>
+        <td>${escapeHtml(h.WhereHouseName)} <span class="mono">(${escapeHtml(h.WhereHouse || "-")})</span></td>
+        <td>${escapeHtml(h.MoveHouseName)} <span class="mono">(${escapeHtml(h.MoveHouse)})</span></td>
+        <td>${escapeHtml(h.EventUser)}</td>
+      </tr>`
+    )
+    .join("");
+}
+
+function applyMaterialMoveSets() {
+  const sets = Number(document.getElementById("mm-sets").value || 0);
+  if (!sets || sets < 1) {
+    toast("세트수는 1 이상의 숫자를 입력하세요.", "error");
+    return;
+  }
+  mmRows.forEach((r) => {
+    r.MoveQty = Number(r.BomQty || 0) * sets;
+  });
+  renderMaterialMoveTable();
+  const shortRows = mmRows.filter((r) => Number(r.MoveQty) > Number(r.FromQty));
+  if (shortRows.length) {
+    const msg = `${sets}세트 반영 완료 — 재고 부족 ${shortRows.length}건 발생 (${shortRows.map((r) => r.Material).join(", ")})`;
+    toast(msg, "error");
+    if (typeof appLogger !== "undefined") {
+      appLogger.error("MATERIAL MOVE", msg, {
+        keys: `Management=${document.getElementById("mm-mgmt").value}`,
+        detail: shortRows.map((r) => ({ Material: r.Material, FromQty: r.FromQty, MoveQty: r.MoveQty })),
+      });
+    }
+  } else {
+    toast(`${sets}세트 기준 소요량이 이동 수량에 반영되었습니다.`, "info");
+  }
+}
+
+async function saveMaterialMoves() {
+  const fromWh = document.getElementById("mm-from-wh").value;
+  const toWh = document.getElementById("mm-to-wh").value;
+  const mgmt = document.getElementById("mm-mgmt").value;
+  const user = document.getElementById("mm-user").value.trim() || "SYSTEM";
+
+  if (!fromWh || !toWh || !mgmt) {
+    toast("이동전 창고, 이동후 창고, 대상기종을 모두 선택하세요.", "error");
+    return;
+  }
+  if (fromWh === toWh) {
+    toast("이동전 창고와 이동후 창고는 서로 달라야 합니다.", "error");
+    return;
+  }
+
+  const targetRows = mmRows.filter((r) => Number(r.MoveQty) > 0);
+  if (!targetRows.length) {
+    toast("이동 수량이 1 이상인 자재를 입력하세요.", "info");
+    return;
+  }
+
+  // 이동전 재고 부족 검증 (이동전 재고 < 이동수량 시 저장 차단 및 에러 표시)
+  const shortRows = targetRows.filter((r) => Number(r.MoveQty) > Number(r.FromQty));
+  if (shortRows.length > 0) {
+    renderMaterialMoveTable();
+    const summary = shortRows
+      .slice(0, 3)
+      .map((r) => `${r.Material}(재고 ${r.FromQty} < 이동 ${r.MoveQty})`)
+      .join(", ");
+    const msg = `이동전 재고가 부족하여 이동할 수 없습니다: ${summary}${shortRows.length > 3 ? ` 외 ${shortRows.length - 3}건` : ""}`;
+    toast(msg, "error");
+    if (typeof appLogger !== "undefined") {
+      appLogger.error("MATERIAL MOVE", msg, {
+        keys: `${fromWh}→${toWh} · Management=${mgmt}`,
+        detail: shortRows.map((r) => ({
+          Material: r.Material,
+          MaterialName: r.MaterialName,
+          FromQty: r.FromQty,
+          MoveQty: r.MoveQty,
+        })),
+        expand: true,
+      });
+    }
+    return;
+  }
+
+  const items = targetRows.map((r) => ({ Material: r.Material, Qty: Math.trunc(Number(r.MoveQty)) }));
+
+  try {
+    const res = await api.executeMaterialMoves({
+      WhereHouse: fromWh,
+      MoveHouse: toWh,
+      Management: mgmt,
+      Status: "정상",
+      MoveStatus: "정상",
+      EventUser: user,
+      items,
+    });
+    if (res.failed > 0) {
+      toast(`${res.message} · 첫 오류: ${res.errors[0].error}`, "error");
+    } else {
+      toast(res.message, "success");
+    }
+    await loadMaterialMoveView();
+  } catch (err) {
+    toast(`자재이동 오류: ${err.message}`, "error");
+  }
+}
+
+/* ---------- 5-3. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: TreeGrid) ---------- */
+let bomSheetRows = [];
+let bomCollapsedNodes = new Set();
+
+function _bomNodeKey(row) {
+  return `${row.Management}::${row.Material}`;
+}
+
+function renderBomSpecVertical(selectedMgmt) {
+  const container = document.getElementById("bom-spec-body");
+  if (!container) return;
+
+  if (!selectedMgmt || selectedMgmt === "전체") {
+    container.innerHTML = `
+      <div class="empty-state" style="padding: 20px 10px;">
+        상단에서 특정 <strong>관리번호</strong>를 선택하면<br/>해당 제품의 사양이 세로(종)로 표시됩니다.
+      </div>
+      <table class="bom-spec-table">
+        <tbody>
+          <tr><th>조회 범위</th><td>전체 (${bomManagementOptions.length}개 관리번호)</td></tr>
+          <tr><th>BOM 행 수</th><td>${bomSheetRows.length}건</td></tr>
+        </tbody>
+      </table>`;
+    return;
+  }
+
+  const m = bomManagementOptions.find((x) => x.Management === selectedMgmt);
+  if (!m) {
+    container.innerHTML = `<div class="empty-state">관리번호 정보를 찾을 수 없습니다.</div>`;
+    return;
+  }
+
+  const specRows = [
+    ["관리번호", `<span class="mono">${escapeHtml(m.Management)}</span>`],
+    ["제품명", escapeHtml(m.Name)],
+    ["라우팅", `${escapeHtml(m.Routing)} (${escapeHtml(m.RoutingName || "-")})`],
+    ["고객사", escapeHtml(m.Customer || "-")],
+    ["Memory", escapeHtml(m.Memory || "-")],
+    ["PCB", escapeHtml(m.PCB || "-")],
+    ["Lens", escapeHtml(m.Lens || "-")],
+    ["Battery", escapeHtml(m.Battery || "-")],
+    ["CPU", escapeHtml(m.CPU || "-")],
+    ["Screen", escapeHtml(m.Screen || "-")],
+    ["LotSize", escapeHtml(m.LotSize)],
+    ["수정일시", `<span class="mono">${m.EventTime ? fmtTime(m.EventTime) : "-"}</span>`],
+    ["작업자", escapeHtml(m.EventUser || "-")],
+  ];
+
+  container.innerHTML = `
+    <table class="bom-spec-table">
+      <tbody>
+        ${specRows.map(([label, value]) => `<tr><th>${label}</th><td>${value}</td></tr>`).join("")}
+      </tbody>
+    </table>`;
+}
+
+function buildBomTreeOrder(rows, includeCollapsed = false) {
+  // 같은 관리번호 내에서 Parents -> Material 계층 순서로 정렬하고
+  // Root는 depth=0 (Level=1), 하위로 한 단계 내려갈 때마다 +1 증가
+  const grouped = new Map();
+  rows.forEach((row, idx) => {
+    const m = row.Management || "";
+    if (!grouped.has(m)) grouped.set(m, []);
+    grouped.get(m).push({ row, idx });
+  });
+
+  const ordered = [];
+  for (const [, items] of grouped.entries()) {
+    const childrenByParent = new Map();
+    const materialSet = new Set(items.map((it) => it.row.Material));
+    const roots = [];
+
+    items.forEach((it) => {
+      const parent = it.row.Parents;
+      const mat = it.row.Material;
+      const isRoot = !parent || parent === mat || !materialSet.has(parent);
+      if (isRoot) {
+        roots.push(it);
+      } else {
+        if (!childrenByParent.has(parent)) childrenByParent.set(parent, []);
+        childrenByParent.get(parent).push(it);
+      }
+    });
+
+    const visited = new Set();
+    const visit = (item, depth, parentCollapsed) => {
+      if (visited.has(item.idx)) return;
+      visited.add(item.idx);
+      const nodeKey = _bomNodeKey(item.row);
+      const children = (childrenByParent.get(item.row.Material) || []).filter((c) => !visited.has(c.idx));
+      const hasChildren = children.length > 0;
+      const isCollapsed = bomCollapsedNodes.has(nodeKey);
+
+      if (includeCollapsed || !parentCollapsed) {
+        ordered.push({
+          row: item.row,
+          idx: item.idx,
+          depth,
+          treeLevel: depth + 1,
+          hasChildren,
+          isCollapsed,
+          nodeKey,
+        });
+      }
+      children.forEach((child) => visit(child, depth + 1, parentCollapsed || isCollapsed));
+    };
+
+    roots.sort((a, b) => (Number(a.row.Seq) - Number(b.row.Seq)));
+    roots.forEach((root) => visit(root, 0, false));
+
+    // 혹시 순환 참조 등으로 방문되지 않은 항목이 있으면 Root(Level=1)로 뒤에 표시
+    items.forEach((it) => {
+      if (!visited.has(it.idx)) {
+        ordered.push({
+          row: it.row,
+          idx: it.idx,
+          depth: 0,
+          treeLevel: 1,
+          hasChildren: false,
+          isCollapsed: false,
+          nodeKey: _bomNodeKey(it.row),
+        });
+      }
+    });
+  }
+  return ordered;
+}
+
+function renderBomTreeSheet() {
+  const tbody = document.getElementById("bom-sheet-tbody");
+  const countEl = document.getElementById("bom-row-count");
+  const checkAllEl = document.getElementById("bom-check-all");
+  const selectedMgmt = document.getElementById("bom-mgmt-filter").value || "전체";
+
+  countEl.textContent = `${bomSheetRows.length}건`;
+  checkAllEl.checked = bomSheetRows.length > 0 && bomSheetRows.every((r) => r._checked);
+  renderBomSpecVertical(selectedMgmt);
+
+  if (!bomSheetRows.length) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state">조회된 BOM 데이터가 없습니다.</td></tr>`;
+    return;
+  }
+
+  const ordered = buildBomTreeOrder(bomSheetRows);
+  tbody.innerHTML = ordered
+    .map(({ row, idx, depth, treeLevel, hasChildren, isCollapsed, nodeKey }, visualNo) => {
+      const rowCls = [
+        row._isNew ? "row-new" : row._dirty ? "row-dirty" : "",
+        row._checked ? "row-selected" : "",
+      ].filter(Boolean).join(" ");
+
+      const stateHtml = row._isNew
+        ? `<span class="row-state-badge row-state-new">신규</span>`
+        : row._dirty
+          ? `<span class="row-state-badge row-state-dirty">수정됨</span>`
+          : `<span class="row-state-badge row-state-saved">정상</span>`;
+
+      const guides = Array.from({ length: Math.min(depth, 6) })
+        .map(() => `<span class="bom-tree-guide"></span>`)
+        .join("");
+
+      const toggleBtn = hasChildren
+        ? `<button type="button" class="bom-tree-toggle" data-node-key="${escapeHtml(nodeKey)}" title="${isCollapsed ? "펼치기" : "접기"}">${isCollapsed ? "▸" : "▾"}</button>`
+        : `<span class="bom-tree-spacer">•</span>`;
+
+      const lvNum = treeLevel;
+      const lvCls = lvNum === 1 ? "bom-lv-1" : lvNum === 2 ? "bom-lv-2" : lvNum === 3 ? "bom-lv-3" : "bom-lv-deep";
+
+      const matMeta = bomMaterialOptions.find((m) => m.Material === row.Material);
+      const matType = row.MaterialType || matMeta?.Type || "-";
+
+      const matExists = bomMaterialOptions.some((m) => m.Material === row.Material);
+      const matOpts =
+        (!matExists && row.Material
+          ? `<option value="${escapeHtml(row.Material)}" selected>${escapeHtml(row.Material)}</option>`
+          : "") +
+        bomMaterialOptions
+          .map((m) => `<option value="${escapeHtml(m.Material)}" ${row.Material === m.Material ? "selected" : ""}>${escapeHtml(m.Material)} · ${escapeHtml(m.Name)}</option>`)
+          .join("");
+      const procOpts =
+        `<option value="0" ${Number(row.Process) === 0 ? "selected" : ""}>0 · 없음</option>` +
+        bomProcessOptions
+          .map((p) => `<option value="${p.Process}" ${Number(row.Process) === Number(p.Process) ? "selected" : ""}>${p.Process} · ${escapeHtml(p.Name)}</option>`)
+          .join("");
+
+      return `
+        <tr class="${rowCls}" data-idx="${idx}">
+          <td class="col-check">
+            <input type="checkbox" class="sheet-row-check" data-idx="${idx}" ${row._checked ? "checked" : ""} />
+          </td>
+          <td class="col-num">${visualNo + 1}</td>
+          <td>
+            <div class="bom-tree-cell">
+              ${guides}
+              ${toggleBtn}
+              <select class="sheet-cell-select" data-idx="${idx}" data-field="Material">${matOpts}</select>
+            </div>
+          </td>
+          <td class="sheet-cell-readonly" style="text-align:center;"><span class="badge badge-idle">${escapeHtml(matType)}</span></td>
+          <td class="sheet-cell-readonly" style="text-align:center;"><span class="bom-lv-badge ${lvCls}">${lvNum}</span></td>
+          <td><input type="text" maxlength="50" class="sheet-cell-input mono" data-idx="${idx}" data-field="Parents" value="${escapeHtml(row.Parents)}" placeholder="상위코드" /></td>
+          <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Process">${procOpts}</select></td>
+          <td><input type="number" min="0" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+          <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>
+          <td class="sheet-cell-readonly mono">${row.EventTime ? fmtTime(row.EventTime) : "-"}</td>
+          <td style="text-align:center;">${stateHtml}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+const bomSheet = {
+  async load(preferredMgmt) {
     const [mgmts, mats, procs] = await Promise.all([
       api.getManagements("전체"),
       api.getMaterials(),
@@ -1305,22 +1900,25 @@ const bomSheet = createSimpleSheet({
     bomProcessOptions = procs;
 
     const sel = document.getElementById("bom-mgmt-filter");
-    const prev = sel.value || "전체";
+    const target = preferredMgmt || sel.value || "전체";
     sel.innerHTML =
       `<option value="전체">전체</option>` +
       mgmts.map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`).join("");
-    sel.value = Array.from(sel.options).some((o) => o.value === prev) ? prev : "전체";
+    sel.value = Array.from(sel.options).some((o) => o.value === target) ? target : "전체";
+
+    const data = await api.getBom(sel.value || "전체");
+    bomSheetRows = data.map((r) => ({ ...r, _isNew: false, _dirty: false, _checked: false }));
+    bomCollapsedNodes.clear();
+    renderBomTreeSheet();
   },
-  fetchRows: () => api.getBom(document.getElementById("bom-mgmt-filter").value || "전체"),
-  parseField: (field, val) => (["Seq", "Level", "Process", "Qty"].includes(field) ? Number(val) : val),
-  makeNewRow: (currentRows) => {
+  add() {
     const filterMgmt = document.getElementById("bom-mgmt-filter").value;
     const defaultMgmt =
       filterMgmt && filterMgmt !== "전체" ? filterMgmt : (bomManagementOptions[0]?.Management || "");
-    const maxSeq = currentRows
+    const maxSeq = bomSheetRows
       .filter((r) => r.Management === defaultMgmt)
       .reduce((m, r) => Math.max(m, Number(r.Seq) || 0), 0);
-    return {
+    bomSheetRows.push({
       Management: defaultMgmt,
       Seq: maxSeq + 1,
       Level: 1,
@@ -1330,56 +1928,45 @@ const bomSheet = createSimpleSheet({
       Qty: 1,
       EventUser: "SYSTEM",
       EventTime: null,
-    };
+      _isNew: true,
+      _dirty: true,
+      _checked: true,
+    });
+    renderBomTreeSheet();
+    const tbody = document.getElementById("bom-sheet-tbody");
+    const lastRow = tbody.lastElementChild;
+    if (lastRow) {
+      lastRow.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      const parentsInput = lastRow.querySelector('[data-field="Parents"]');
+      if (parentsInput) parentsInput.focus();
+    }
   },
-  renderCells: (row, idx) => {
-    const mgmtOpts = bomManagementOptions
-      .map((m) => `<option value="${escapeHtml(m.Management)}" ${row.Management === m.Management ? "selected" : ""}>${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
-      .join("");
-    const matExists = bomMaterialOptions.some((m) => m.Material === row.Material);
-    const matOpts =
-      (!matExists && row.Material
-        ? `<option value="${escapeHtml(row.Material)}" selected>${escapeHtml(row.Material)}</option>`
-        : "") +
-      bomMaterialOptions
-        .map((m) => `<option value="${escapeHtml(m.Material)}" ${row.Material === m.Material ? "selected" : ""}>${escapeHtml(m.Material)} · ${escapeHtml(m.Name)}</option>`)
-        .join("");
-    const procOpts =
-      `<option value="0" ${Number(row.Process) === 0 ? "selected" : ""}>0 · 없음</option>` +
-      bomProcessOptions
-        .map((p) => `<option value="${p.Process}" ${Number(row.Process) === Number(p.Process) ? "selected" : ""}>${p.Process} · ${escapeHtml(p.Name)}</option>`)
-        .join("");
-
-    const mgmtCell = row._isNew
-      ? `<td><select class="sheet-cell-select" data-idx="${idx}" data-field="Management">${mgmtOpts}</select></td>`
-      : `<td class="sheet-cell-readonly mono">${escapeHtml(row.Management)}</td>`;
-
-    return `
-      ${mgmtCell}
-      <td><input type="number" min="1" class="sheet-cell-input mono" data-idx="${idx}" data-field="Seq" value="${escapeHtml(row.Seq)}" ${row._isNew ? "" : "readonly"} /></td>
-      <td><input type="number" min="1" class="sheet-cell-input mono" data-idx="${idx}" data-field="Level" value="${escapeHtml(row.Level)}" /></td>
-      <td><input type="text" maxlength="50" class="sheet-cell-input mono" data-idx="${idx}" data-field="Parents" value="${escapeHtml(row.Parents)}" placeholder="상위코드" /></td>
-      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Material">${matOpts}</select></td>
-      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Process">${procOpts}</select></td>
-      <td><input type="number" min="0" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
-      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
-  },
-  validateAndBuild: (r) => {
-    const mgmt = String(r.Management || "").trim();
-    const seq = Number(r.Seq);
-    const level = Number(r.Level);
-    const parents = String(r.Parents || "").trim();
-    const mat = String(r.Material || "").trim();
-    const proc = Number(r.Process) || 0;
-    const qty = Number(r.Qty);
-    if (!mgmt) return { error: "관리번호(Management)를 선택하세요." };
-    if (!seq || seq < 1) return { error: "Seq는 1 이상의 숫자여야 합니다." };
-    if (!level || level < 1) return { error: "Level은 1 이상의 숫자여야 합니다." };
-    if (!parents) return { error: "상위코드(Parents)를 입력하세요." };
-    if (!mat) return { error: "자재코드(Material)를 선택하세요." };
-    if (Number.isNaN(qty) || qty < 0) return { error: "소요량(Qty)은 0 이상이어야 합니다." };
-    return {
-      payload: {
+  async save() {
+    const levelMap = new Map(
+      buildBomTreeOrder(bomSheetRows, true).map((item) => [item.idx, item.treeLevel])
+    );
+    const targets = bomSheetRows
+      .map((r, idx) => ({ r, idx }))
+      .filter(({ r }) => r._isNew || r._dirty);
+    if (!targets.length) {
+      toast("저장할 변경 사항이 없습니다.", "info");
+      return;
+    }
+    const payloadRows = [];
+    for (const { r, idx } of targets) {
+      const mgmt = String(r.Management || "").trim();
+      const seq = Number(r.Seq);
+      const level = levelMap.get(idx) || Math.max(1, Number(r.Level) || 1);
+      const parents = String(r.Parents || "").trim();
+      const mat = String(r.Material || "").trim();
+      const proc = Number(r.Process) || 0;
+      const qty = Number(r.Qty);
+      if (!mgmt) { toast("관리번호(Management)를 선택하세요.", "error"); return; }
+      if (!seq || seq < 1) { toast("Seq는 1 이상의 숫자여야 합니다.", "error"); return; }
+      if (!parents) { toast("상위코드(Parents)를 입력하세요.", "error"); return; }
+      if (!mat) { toast("자재코드(Material)를 선택하세요.", "error"); return; }
+      if (Number.isNaN(qty) || qty < 0) { toast("소요량(Qty)은 0 이상이어야 합니다.", "error"); return; }
+      payloadRows.push({
         Management: mgmt,
         Seq: Math.trunc(seq),
         Level: Math.trunc(level),
@@ -1388,13 +1975,143 @@ const bomSheet = createSimpleSheet({
         Process: Math.trunc(proc),
         Qty: Math.trunc(qty),
         EventUser: String(r.EventUser || "SYSTEM").trim() || "SYSTEM",
-      },
-    };
+      });
+    }
+    try {
+      const res = await api.saveBomBulk(payloadRows);
+      if (res.failed > 0) {
+        toast(`저장 ${res.saved}건, 실패 ${res.failed}건: ${res.errors[0].error}`, "error");
+      } else {
+        toast(`${res.saved}건이 저장되었습니다. (dbo.BillOfMaterial)`, "success");
+      }
+      await bomSheet.load();
+    } catch (err) {
+      toast(`저장 오류: ${err.message}`, "error");
+    }
   },
-  saveBulk: (payloadRows) => api.saveBomBulk(payloadRows),
-  deleteRow: (row) => api.deleteBom(row.Management, row.Seq),
-  uploadExcel: (file) => api.uploadBomExcel(file, "SYSTEM"),
-});
+  async remove() {
+    const checked = bomSheetRows.filter((r) => r._checked);
+    if (!checked.length) {
+      toast("삭제할 행을 체크박스로 선택하세요.", "info");
+      return;
+    }
+    if (!window.confirm(`선택한 ${checked.length}건을 삭제하시겠습니까?`)) return;
+
+    const existing = checked.filter((r) => !r._isNew);
+    let deleted = 0;
+    let failed = 0;
+    let lastErr = "";
+    for (const row of existing) {
+      try {
+        await api.deleteBom(row.Management, row.Seq);
+        deleted++;
+      } catch (err) {
+        failed++;
+        lastErr = err.message;
+      }
+    }
+    const removedNew = checked.length - existing.length;
+    bomSheetRows = bomSheetRows.filter((r) => !(r._checked && r._isNew));
+    if (failed > 0) {
+      toast(`삭제 ${deleted}건, 실패 ${failed}건: ${lastErr}`, "error");
+    } else {
+      toast(`삭제 완료 (DB ${deleted}건${removedNew ? `, 미저장 행 ${removedNew}건 제거` : ""})`, "success");
+    }
+    await bomSheet.load();
+  },
+  async upload(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const res = await api.uploadBomExcel(file, "SYSTEM");
+      if (res.failed > 0) {
+        toast(`엑셀 업로드: 성공 ${res.saved}/${res.total}건, 실패 ${res.failed}건 (${res.errors[0].error})`, "error");
+      } else {
+        toast(`엑셀 업로드 완료: ${res.saved}건 저장됨`, "success");
+      }
+      await bomSheet.load();
+    } catch (err) {
+      toast(`엑셀 업로드 오류: ${err.message}`, "error");
+    }
+  },
+  expandAll() {
+    bomCollapsedNodes.clear();
+    renderBomTreeSheet();
+  },
+  collapseAll() {
+    bomSheetRows.forEach((row) => bomCollapsedNodes.add(_bomNodeKey(row)));
+    renderBomTreeSheet();
+  },
+  bind() {
+    document.getElementById("bom-mgmt-filter").addEventListener("change", () => bomSheet.load());
+    document.getElementById("btn-bom-search").addEventListener("click", () => bomSheet.load());
+    document.getElementById("btn-bom-expand-all").addEventListener("click", () => bomSheet.expandAll());
+    document.getElementById("btn-bom-collapse-all").addEventListener("click", () => bomSheet.collapseAll());
+    document.getElementById("btn-bom-add").addEventListener("click", () => bomSheet.add());
+    document.getElementById("btn-bom-save").addEventListener("click", () => bomSheet.save());
+    document.getElementById("btn-bom-delete").addEventListener("click", () => bomSheet.remove());
+    document.getElementById("btn-bom-upload").addEventListener("click", () => {
+      document.getElementById("bom-excel-input").click();
+    });
+    document.getElementById("bom-excel-input").addEventListener("change", (e) => bomSheet.upload(e));
+
+    document.getElementById("bom-check-all").addEventListener("change", (e) => {
+      const checked = e.target.checked;
+      bomSheetRows.forEach((r) => { r._checked = checked; });
+      renderBomTreeSheet();
+    });
+
+    const tbody = document.getElementById("bom-sheet-tbody");
+    tbody.addEventListener("click", (e) => {
+      const toggle = e.target.closest(".bom-tree-toggle");
+      if (!toggle) return;
+      const key = toggle.dataset.nodeKey;
+      if (!key) return;
+      if (bomCollapsedNodes.has(key)) bomCollapsedNodes.delete(key);
+      else bomCollapsedNodes.add(key);
+      renderBomTreeSheet();
+    });
+    tbody.addEventListener("change", (e) => {
+      const idx = Number(e.target.dataset.idx);
+      if (Number.isNaN(idx) || !bomSheetRows[idx]) return;
+      if (e.target.classList.contains("sheet-row-check")) {
+        bomSheetRows[idx]._checked = e.target.checked;
+        const tr = e.target.closest("tr");
+        if (tr) tr.classList.toggle("row-selected", e.target.checked);
+        document.getElementById("bom-check-all").checked =
+          bomSheetRows.length > 0 && bomSheetRows.every((r) => r._checked);
+        return;
+      }
+      const field = e.target.dataset.field;
+      if (field) {
+        bomSheetRows[idx][field] = ["Seq", "Level", "Process", "Qty"].includes(field)
+          ? Number(e.target.value)
+          : e.target.value;
+        if (field === "Material") {
+          const matMeta = bomMaterialOptions.find((m) => m.Material === e.target.value);
+          bomSheetRows[idx].MaterialType = matMeta?.Type || "";
+        }
+        if (!bomSheetRows[idx]._isNew) bomSheetRows[idx]._dirty = true;
+        renderBomTreeSheet();
+      }
+    });
+    tbody.addEventListener("input", (e) => {
+      const idx = Number(e.target.dataset.idx);
+      const field = e.target.dataset.field;
+      if (!Number.isNaN(idx) && field && bomSheetRows[idx]) {
+        bomSheetRows[idx][field] = ["Seq", "Level", "Process", "Qty"].includes(field)
+          ? Number(e.target.value)
+          : e.target.value;
+        if (!bomSheetRows[idx]._isNew && !bomSheetRows[idx]._dirty) {
+          bomSheetRows[idx]._dirty = true;
+          const tr = e.target.closest("tr");
+          if (tr) tr.classList.add("row-dirty");
+        }
+      }
+    });
+  },
+};
 
 /* ---------- 모달 제어 ---------- */
 function openModal(id) { document.getElementById(id).classList.remove("hidden"); }
@@ -1458,14 +2175,61 @@ function bindEvents() {
   document.querySelectorAll("[data-goto]").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.goto)));
   document.querySelectorAll("[data-close]").forEach((btn) => btn.addEventListener("click", () => closeModal(btn.dataset.close)));
 
-  document.getElementById("btn-refresh").addEventListener("click", refreshCurrentView);
+  document.getElementById("tab-list").addEventListener("click", (e) => {
+    const closeBtn = e.target.closest("[data-close-tab]");
+    if (closeBtn) {
+      e.stopPropagation();
+      closeTab(closeBtn.dataset.closeTab);
+      return;
+    }
+    const tabEl = e.target.closest("[data-tab-id]");
+    if (tabEl) activateTab(tabEl.dataset.tabId);
+  });
+  document.getElementById("btn-close-all-tabs").addEventListener("click", closeAllTabs);
+
+  document.getElementById("btn-refresh").addEventListener("click", () => refreshCurrentView());
   document.getElementById("btn-open-plan-modal").addEventListener("click", openPlanModal);
   document.getElementById("lot-status-filter").addEventListener("change", loadLots);
   document.getElementById("machine-factory-filter").addEventListener("change", loadMachines);
   document.getElementById("machine-status-filter").addEventListener("change", loadMachines);
 
-  // 창고별 자재재고 / 관리번호별 BOM 스프레드시트 이벤트 바인딩
+  // 창고별 자재재고 / 자재이동 / 관리번호별 BOM 이벤트 바인딩
   inventorySheet.bind();
+  document.getElementById("mm-from-wh").addEventListener("change", loadMaterialMoveView);
+  document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
+  document.getElementById("mm-mgmt").addEventListener("change", loadMaterialMoveView);
+  document.getElementById("btn-mm-search").addEventListener("click", loadMaterialMoveView);
+  document.getElementById("btn-mm-apply-sets").addEventListener("click", applyMaterialMoveSets);
+  document.getElementById("btn-mm-save").addEventListener("click", saveMaterialMoves);
+  document.getElementById("mm-sheet-tbody").addEventListener("input", (e) => {
+    if (!e.target.classList.contains("mm-qty-input")) return;
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !mmRows[idx]) return;
+    const moveQty = Math.max(0, Number(e.target.value) || 0);
+    const fromQty = Number(mmRows[idx].FromQty) || 0;
+    mmRows[idx].MoveQty = moveQty;
+    const tr = e.target.closest("tr");
+    if (tr) {
+      const hasQty = moveQty > 0;
+      const isShort = hasQty && moveQty > fromQty;
+      tr.classList.toggle("row-new", hasQty && !isShort);
+      tr.classList.toggle("row-error", isShort);
+      const td = e.target.closest("td");
+      if (td) {
+        let errEl = td.querySelector(".mm-error-text");
+        if (isShort) {
+          if (!errEl) {
+            errEl = document.createElement("span");
+            errEl.className = "mm-error-text";
+            td.appendChild(errEl);
+          }
+          errEl.textContent = `재고 부족 (${fromQty.toLocaleString()} < ${moveQty.toLocaleString()})`;
+        } else if (errEl) {
+          errEl.remove();
+        }
+      }
+    }
+  });
   bomSheet.bind();
 
   // 공장 관리 (dbo.Factory 스프레드시트) 이벤트
@@ -1561,6 +2325,41 @@ function bindEvents() {
 
   // 관리번호 / 불량코드 / 알람코드 스프레드시트 이벤트 바인딩
   managementSheet.bind();
+  document.getElementById("btn-mgmt-bom").addEventListener("click", async () => {
+    const checked = managementSheet.getCheckedRows();
+    let targetRow = null;
+    if (checked.length > 1) {
+      toast("BOM을 조회할 기종(관리번호)을 1건만 선택하세요.", "error");
+      return;
+    }
+    if (checked.length === 1) {
+      targetRow = checked[0];
+    } else {
+      targetRow = managementSheet.getActiveRow();
+    }
+
+    let mgmtCode = targetRow?.Management ? String(targetRow.Management).trim() : "";
+    if (!mgmtCode) {
+      const filterVal = document.getElementById("mgmt-code-filter").value;
+      if (filterVal && filterVal !== "전체") mgmtCode = filterVal;
+    }
+
+    if (!mgmtCode) {
+      toast("BOM을 조회할 기종(관리번호)을 선택하세요.", "error");
+      if (typeof appLogger !== "undefined") appLogger.warn("BOM이동", "선택된 관리번호가 없습니다.");
+      return;
+    }
+    if (targetRow?._isNew) {
+      toast("먼저 관리번호를 저장한 후 BOM을 조회하세요.", "error");
+      return;
+    }
+
+    await openTab("bom", {
+      initialFilters: { "bom-mgmt-filter": mgmtCode },
+      customTitle: `BOM · ${mgmtCode}`,
+      logKey: `Management=${mgmtCode}`,
+    });
+  });
   defectSheet.bind();
   alarmSheet.bind();
 
@@ -1655,5 +2454,5 @@ window.addEventListener("DOMContentLoaded", () => {
   updateClock();
   setInterval(updateClock, 1000);
   bindEvents();
-  refreshCurrentView();
+  openTab("dashboard");
 });

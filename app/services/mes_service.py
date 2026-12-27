@@ -24,6 +24,7 @@ from app.models.mes_models import (
     ManagementSpec,
     Material,
     MaterialInventory,
+    MaterialMove,
     Process,
     ProcessResult,
     Routing,
@@ -46,6 +47,7 @@ from app.schemas.mes_schemas import (
     MachineStopRequest,
     ManagementSaveRequest,
     MaterialInventorySaveRequest,
+    MaterialMoveExecuteRequest,
     ProcessSaveRequest,
     SpecResultSaveRequest,
 )
@@ -1423,6 +1425,208 @@ def delete_bom(db: Session, management: str, seq: int) -> dict:
     }
 
 
+# ---------- 자재이동(dbo.MaterialMove) ----------
+def get_bom_materials_for_move(
+    db: Session,
+    where_house: str,
+    move_house: str,
+    management: str,
+    status: str = "정상",
+) -> list[dict]:
+    bom_rows = (
+        db.query(BillOfMaterial)
+        .filter(BillOfMaterial.Management == management)
+        .order_by(BillOfMaterial.Level.asc(), BillOfMaterial.Seq.asc())
+        .all()
+    )
+    materials = {m.Material: m for m in db.query(Material).all()}
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+
+    from_inv = {
+        r.Material: r.Qty
+        for r in db.query(MaterialInventory).filter(
+            MaterialInventory.WhereHouse == where_house,
+            MaterialInventory.Status == status,
+        ).all()
+    }
+    to_inv = {
+        r.Material: r.Qty
+        for r in db.query(MaterialInventory).filter(
+            MaterialInventory.WhereHouse == move_house,
+            MaterialInventory.Status == status,
+        ).all()
+    }
+
+    result = []
+    for b in bom_rows:
+        m = materials.get(b.Material)
+        if not m or (m.Type or "").strip().upper() != "ROH":
+            continue
+        result.append({
+            "Management": b.Management,
+            "Seq": b.Seq,
+            "Level": b.Level,
+            "Parents": b.Parents,
+            "Material": b.Material,
+            "MaterialName": m.Name if m else b.Material,
+            "MaterialType": m.Type if m else "",
+            "Process": b.Process,
+            "ProcessName": procs.get(b.Process, "-" if b.Process == 0 else str(b.Process)),
+            "BomQty": b.Qty,
+            "FromQty": int(from_inv.get(b.Material, 0)),
+            "ToQty": int(to_inv.get(b.Material, 0)),
+            "MoveQty": 0,
+        })
+    return result
+
+
+def execute_material_moves(db: Session, payload: MaterialMoveExecuteRequest) -> dict:
+    from_wh = payload.WhereHouse.strip()
+    to_wh = payload.MoveHouse.strip()
+    status = (payload.Status or "정상").strip()
+    move_status = (payload.MoveStatus or "정상").strip()
+    user = (payload.EventUser or "SYSTEM").strip() or "SYSTEM"
+
+    if from_wh == to_wh:
+        raise HTTPException(status_code=400, detail="이동전 창고와 이동후 창고는 서로 달라야 합니다.")
+
+    now = datetime.now()
+    saved = 0
+    errors: list[dict] = []
+
+    for idx, item in enumerate(payload.items, start=1):
+        mat = item.Material.strip()
+        qty = int(item.Qty)
+        if qty <= 0:
+            continue
+        try:
+            if _is_mssql():
+                _exec_sp(
+                    db,
+                    """EXEC dbo.MaterialMove_Moving
+                        :Material, :Qty, :WhereHouse, :Status,
+                        :MoveHouse, :MoveStatus, :EventTime, :EventUser""",
+                    {
+                        "Material": mat,
+                        "Qty": qty,
+                        "WhereHouse": from_wh,
+                        "Status": status,
+                        "MoveHouse": to_wh,
+                        "MoveStatus": move_status,
+                        "EventTime": now,
+                        "EventUser": user,
+                    },
+                )
+            else:
+                # SQLite 데모 호환 로직 (dbo.MaterialMove_Moving 동일 규칙)
+                if not db.query(WhereHouse).filter(WhereHouse.WhereHouse == from_wh).first():
+                    raise HTTPException(status_code=400, detail=f"이동전 창고({from_wh}) 정보가 없습니다.")
+                if not db.query(WhereHouse).filter(WhereHouse.WhereHouse == to_wh).first():
+                    raise HTTPException(status_code=400, detail=f"이동후 창고({to_wh}) 정보가 없습니다.")
+
+                src = (
+                    db.query(MaterialInventory)
+                    .filter(
+                        MaterialInventory.WhereHouse == from_wh,
+                        MaterialInventory.Material == mat,
+                        MaterialInventory.Status == status,
+                    )
+                    .first()
+                )
+                prev_qty = src.Qty if src else 0
+                if status in ("정상", "폐기") and prev_qty < qty:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"{from_wh} 창고에 {mat} 재고({prev_qty})가 이동수량({qty})보다 작습니다.",
+                    )
+
+                db.add(MaterialMove(
+                    MoveTime=now,
+                    Material=mat,
+                    Qty=str(qty),
+                    WhereHouse=from_wh,
+                    Status=status,
+                    MoveHouse=to_wh,
+                    MoveStatus=move_status,
+                    EventTime=now,
+                    EventUser=user,
+                ))
+                if status in ("정상", "폐기"):
+                    if src:
+                        src.Qty -= qty
+                        src.EventTime = now
+                        src.EventUser = user
+                    else:
+                        db.add(MaterialInventory(
+                            WhereHouse=from_wh, Material=mat, Status=status, Qty=-qty, EventTime=now, EventUser=user
+                        ))
+                if move_status != "소진":
+                    dst = (
+                        db.query(MaterialInventory)
+                        .filter(
+                            MaterialInventory.WhereHouse == to_wh,
+                            MaterialInventory.Material == mat,
+                            MaterialInventory.Status == move_status,
+                        )
+                        .first()
+                    )
+                    if dst:
+                        dst.Qty += qty
+                        dst.EventTime = now
+                        dst.EventUser = user
+                    else:
+                        db.add(MaterialInventory(
+                            WhereHouse=to_wh, Material=mat, Status=move_status, Qty=qty, EventTime=now, EventUser=user
+                        ))
+                db.commit()
+            saved += 1
+        except HTTPException as exc:
+            db.rollback()
+            errors.append({"row": idx, "Material": mat, "Qty": qty, "error": str(exc.detail)})
+        except Exception as exc:
+            db.rollback()
+            errors.append({"row": idx, "Material": mat, "Qty": qty, "error": str(exc)})
+
+    return {
+        "ok": len(errors) == 0,
+        "WhereHouse": from_wh,
+        "MoveHouse": to_wh,
+        "Management": payload.Management,
+        "saved": saved,
+        "failed": len(errors),
+        "errors": errors,
+        "message": f"자재이동 완료 ({from_wh} → {to_wh}): 성공 {saved}건 / 실패 {len(errors)}건",
+    }
+
+
+def list_material_moves(db: Session, limit: int = 50) -> list[dict]:
+    whs = {w.WhereHouse: w.Name for w in db.query(WhereHouse).all()}
+    mats = {m.Material: m.Name for m in db.query(Material).all()}
+    rows = (
+        db.query(MaterialMove)
+        .order_by(MaterialMove.MoveID.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        {
+            "MoveID": r.MoveID,
+            "MoveTime": r.MoveTime.isoformat() if r.MoveTime else None,
+            "Material": r.Material,
+            "MaterialName": mats.get(r.Material, r.Material),
+            "Qty": r.Qty,
+            "WhereHouse": r.WhereHouse,
+            "WhereHouseName": whs.get(r.WhereHouse, r.WhereHouse),
+            "Status": r.Status,
+            "MoveHouse": r.MoveHouse,
+            "MoveHouseName": whs.get(r.MoveHouse, r.MoveHouse),
+            "MoveStatus": r.MoveStatus,
+            "EventUser": r.EventUser,
+        }
+        for r in rows
+    ]
+
+
 # ---------- SQLite 데모 시드 (실제 MESDB 기준정보 반영) ----------
 def seed_sqlite_demo_data(db: Session) -> None:
     if db.query(Factory).count() > 0:
@@ -1439,6 +1643,11 @@ def seed_sqlite_demo_data(db: Session) -> None:
         Code(KeyID="MaterialInventory.Status", Code=1, Name="정상", EventTime=now, EventUser="이승훈"),
         Code(KeyID="MaterialInventory.Status", Code=2, Name="예약", EventTime=now, EventUser="이승훈"),
         Code(KeyID="MaterialInventory.Status", Code=3, Name="폐기", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialMove.Status", Code=1, Name="정상", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialMove.Status", Code=2, Name="소진", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialMove.Status", Code=3, Name="폐기", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialMove.Status", Code=4, Name="취소", EventTime=now, EventUser="이승훈"),
+        Code(KeyID="MaterialMove.Status", Code=5, Name="입고", EventTime=now, EventUser="이승훈"),
     ])
     db.add_all([
         Factory(Factory=1, Name="수원1공장", EventTime=now, EventUser="이승훈"),

@@ -258,6 +258,21 @@ class MaterialInventory(Base):
     EventUser = Column(String(50), nullable=False, default="SYSTEM")
 
 
+class MaterialMove(Base):
+    __tablename__ = "MaterialMove"
+
+    MoveID = Column(Integer, primary_key=True, autoincrement=True)
+    MoveTime = Column(DateTime, nullable=False, default=datetime.now)
+    Material = Column(String(50), nullable=False)
+    Qty = Column(String(50), nullable=False)
+    WhereHouse = Column(String(50), nullable=False)
+    Status = Column(String(50), nullable=False)
+    MoveHouse = Column(String(50), nullable=False)
+    MoveStatus = Column(String(50), nullable=False)
+    EventTime = Column(DateTime, nullable=False, default=datetime.now)
+    EventUser = Column(String(50), nullable=False, default="SYSTEM")
+
+
 class Process(Base):
     __tablename__ = "Process"
 
