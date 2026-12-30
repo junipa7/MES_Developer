@@ -35,6 +35,8 @@ from app.schemas.mes_schemas import (
     FactorySaveRequest,
     ManagementBulkSaveRequest,
     ManagementSaveRequest,
+    ManagementSpecBulkSaveRequest,
+    ManagementSpecSaveRequest,
     MaterialInventoryBulkSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
@@ -761,27 +763,52 @@ def list_specs(db: Session = Depends(get_db)):
 def list_management_specs(
     management: str = Query(...),
     process: Optional[int] = Query(None),
+    include_template: bool = Query(False),
     db: Session = Depends(get_db),
 ):
-    specs = {s.Spec: s for s in db.query(Spec).all()}
-    q = db.query(ManagementSpec).filter(ManagementSpec.Management == management)
-    if process is not None:
-        q = q.filter(ManagementSpec.Process == process)
-    rows = q.order_by(ManagementSpec.Process.asc(), ManagementSpec.Spec.asc()).all()
-    return [
-        {
-            "Management": r.Management,
-            "Process": r.Process,
-            "Spec": r.Spec,
-            "SpecName": specs[r.Spec].Name if r.Spec in specs else str(r.Spec),
-            "SpecType": specs[r.Spec].Type if r.Spec in specs else "",
-            "COMBO": specs[r.Spec].COMBO if r.Spec in specs else "",
-            "Value": r.Value,
-            "Min": float(r.Min),
-            "Max": float(r.Max),
-        }
-        for r in rows
-    ]
+    return mes_service.list_management_specs(
+        db,
+        management=management,
+        process=process,
+        include_template=include_template,
+    )
+
+
+@router.post("/management-specs")
+def save_management_spec(payload: ManagementSpecSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_management_spec(db, payload)
+
+
+@router.post("/management-specs/bulk")
+def save_management_specs_bulk(payload: ManagementSpecBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_management_spec(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({
+                "row": idx,
+                "Management": row.Management,
+                "Process": row.Process,
+                "Spec": row.Spec,
+                "error": str(exc.detail),
+            })
+        except Exception as exc:
+            errors.append({
+                "row": idx,
+                "Management": row.Management,
+                "Process": row.Process,
+                "Spec": row.Spec,
+                "error": str(exc),
+            })
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/management-specs/{management}/{process}/{spec}")
+def delete_management_spec(management: str, process: int, spec: int, db: Session = Depends(get_db)):
+    return mes_service.delete_management_spec(db, management=management, process=process, spec=spec)
 
 
 @router.get("/warehouses")

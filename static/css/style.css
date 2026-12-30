@@ -546,6 +546,94 @@ body {
   }
 }
 
+/* ---------- 기종별 사양입력 (dbo.ManagementSpec) ---------- */
+.mspec-key-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+  padding: 0 4px;
+}
+
+.mspec-key-select {
+  background: #fef08a;
+  border: 1px solid #ca8a04;
+  font-weight: 700;
+  min-width: 190px;
+}
+
+.mspec-split-layout {
+  grid-template-columns: 268px minmax(0, 1fr);
+}
+
+.mspec-info-panel,
+.mspec-grid-panel {
+  padding: 0;
+  overflow: hidden;
+}
+
+.mspec-section-title {
+  background: #d9e1f2;
+  color: #1e293b;
+  font-weight: 700;
+  font-size: 13px;
+  text-align: center;
+  padding: 7px 12px;
+  border-bottom: 1px solid #cbd5e1;
+}
+
+.mspec-info-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.mspec-info-table th,
+.mspec-info-table td {
+  border: 1px solid #cbd5e1;
+  padding: 6px 8px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.mspec-info-table thead th {
+  background: #e2e8f0;
+  color: #334155;
+  text-align: center;
+  font-weight: 700;
+}
+
+.mspec-info-table tbody th {
+  width: 82px;
+  background: #b4c6e7;
+  color: #0f172a;
+  text-align: center;
+  font-weight: 700;
+}
+
+.mspec-info-table tbody td {
+  background: #fff;
+  color: #0f172a;
+}
+
+.mspec-table thead th.mspec-edit-th {
+  background: #fde68a;
+  color: #78350f;
+}
+
+.mspec-edit-cell {
+  background: #fff7db !important;
+}
+
+.mspec-edit-cell .sheet-cell-input,
+.mspec-edit-cell .sheet-cell-select {
+  background: transparent;
+}
+
+.mspec-edit-cell .sheet-cell-input:focus,
+.mspec-edit-cell .sheet-cell-select:focus {
+  background: #fef08a;
+}
+
 .content {
   padding: 24px 28px;
   flex: 1;
@@ -1104,7 +1192,73 @@ input:focus, select:focus, textarea:focus {
   max-width: 520px;
   padding: 20px 22px;
   box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
+  max-height: 90vh;
+  overflow-y: auto;
 }
+
+.modal-card.modal-wide {
+  max-width: 740px;
+}
+
+.spec-entry-box {
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-left: 4px solid var(--primary);
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.spec-entry-box.hidden,
+.spec-step-title.hidden {
+  display: none;
+}
+
+.spec-entry-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.spec-entry-hint {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.spec-step-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: #334155;
+  padding-top: 4px;
+  border-top: 1px dashed var(--border);
+}
+
+.spec-entry-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  background: #fff;
+}
+
+.spec-entry-table th,
+.spec-entry-table td {
+  border: 1px solid #cbd5e1;
+  padding: 5px 7px;
+  white-space: nowrap;
+}
+
+.spec-entry-table th {
+  background: #f1f5f9;
+  color: #334155;
+  font-size: 11.5px;
+}
+
+.spec-badge-ok { background: #dcfce7; color: #166534; }
+.spec-badge-ng { background: #fee2e2; color: #991b1b; }
+.spec-badge-pending { background: #fef3c7; color: #92400e; }
 
 .modal-header {
   display: flex;

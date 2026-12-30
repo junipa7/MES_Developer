@@ -190,6 +190,22 @@ class MaterialMoveExecuteRequest(BaseModel):
     items: list[MaterialMoveItem] = Field(..., min_length=1)
 
 
+# ---------- 기종별 사양입력 (dbo.ManagementSpec) ----------
+class ManagementSpecSaveRequest(BaseModel):
+    Management: str = Field(..., min_length=1, max_length=50)
+    Process: int = Field(..., ge=1, le=32767)
+    Spec: int = Field(..., ge=1, le=32767)
+    Value: str = Field("", max_length=50)
+    Min: float = Field(0)
+    Max: float = Field(0)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class ManagementSpecBulkSaveRequest(BaseModel):
+    rows: list[ManagementSpecSaveRequest]
+
+
+
 
 
 

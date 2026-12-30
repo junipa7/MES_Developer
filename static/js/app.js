@@ -9,6 +9,7 @@ const VIEW_META = {
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   "material-move": { title: "자재이동 (dbo.MaterialMove)", subtitle: "이동전/이동후 창고 및 대상기종 선택 · BOM 자재 이동 (dbo.MaterialMove_Moving)" },
   bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
+  "management-specs": { title: "기종별 사양입력 (dbo.ManagementSpec)", subtitle: "기종정보 및 사양값 지정 (SP: ManagementSpec_Select / Save / Delete)" },
   factories: { title: "공장 관리 (dbo.Factory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   processes: { title: "공정 관리 (dbo.Process)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Process_Select / Save / Delete)" },
   managements: { title: "관리번호 (dbo.Management)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Management_Select / Save / Delete)" },
@@ -24,6 +25,7 @@ const TAB_LABELS = {
   inventory: "창고별 자재재고",
   "material-move": "자재이동",
   bom: "관리번호별 BOM",
+  "management-specs": "기종별 사양입력",
   factories: "공장 관리",
   processes: "공정 관리",
   managements: "관리번호",
@@ -32,11 +34,12 @@ const TAB_LABELS = {
 };
 
 const TAB_FILTER_IDS = {
-  lots: ["lot-status-filter"],
+  lots: ["lot-factory-filter", "lot-line-filter", "lot-status-filter"],
   machines: ["machine-factory-filter", "machine-status-filter"],
   inventory: ["inv-wh-filter"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
   bom: ["bom-mgmt-filter"],
+  "management-specs": ["mspec-mgmt-select"],
   processes: ["proc-type-filter"],
   managements: ["mgmt-code-filter"],
   defects: ["defect-proc-filter"],
@@ -276,9 +279,10 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "material-move") await loadMaterialMoveView();
     if (currentView === "bom") await loadBomSheet(preferredFilters["bom-mgmt-filter"]);
+    if (currentView === "management-specs") await loadManagementSpecView(preferredFilters["mspec-mgmt-select"]);
     if (currentView === "factories") await loadFactorySheet();
     if (currentView === "processes") await loadProcessSheet();
-    if (currentView === "managements") await loadManagementSheet();
+    if (currentView === "managements") await loadManagementSheet(preferredFilters["mgmt-code-filter"]);
     if (currentView === "defects") await loadDefectSheet();
     if (currentView === "alarms") await loadAlarmSheet();
   } catch (err) {
@@ -388,15 +392,36 @@ async function loadPlans() {
 }
 
 /* ---------- 3. LOT 추적 / 공정실적 ---------- */
+async function syncLotFilterOptions() {
+  const fSel = document.getElementById("lot-factory-filter");
+  const lSel = document.getElementById("lot-line-filter");
+  const prevF = fSel.value;
+  const prevL = lSel.value;
+
+  const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
+  fSel.innerHTML =
+    `<option value="">전체</option>` +
+    factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)} (${f.Factory})</option>`).join("");
+  lSel.innerHTML =
+    `<option value="">전체</option>` +
+    lines.map((ln) => `<option value="${ln.Line}">${escapeHtml(ln.Name)} (${ln.Line})</option>`).join("");
+
+  if (prevF && Array.from(fSel.options).some((o) => o.value === prevF)) fSel.value = prevF;
+  if (prevL && Array.from(lSel.options).some((o) => o.value === prevL)) lSel.value = prevL;
+}
+
 async function loadLots() {
+  await syncLotFilterOptions();
+  const factory = document.getElementById("lot-factory-filter").value;
+  const line = document.getElementById("lot-line-filter").value;
   const status = document.getElementById("lot-status-filter").value;
-  const [lots, results] = await Promise.all([api.getLots(status), api.getProcessResults(40)]);
+  const [lots, results] = await Promise.all([api.getLots(status, factory, line), api.getProcessResults(40)]);
 
   document.getElementById("lot-tbody").innerHTML = lots.length
     ? lots.map((l) => {
       const actions = [];
       if (["생성", "진행"].includes(l.LotStatus) && l.RoutingNo !== 99999) {
-        actions.push(`<button class="btn btn-primary btn-xs" onclick="openLotRunModal('${escapeHtml(l.Lot)}', ${l.RoutingNo}, ${l.Process || 0}, '${escapeHtml(l.ProcessName)}', '${escapeHtml(l.Work)}')">실적처리</button>`);
+        actions.push(`<button class="btn btn-primary btn-xs" onclick="openLotRunModal('${escapeHtml(l.Lot)}', ${l.Seq}, ${l.RoutingNo}, '${escapeHtml(l.Management)}', ${l.Process || 0}, '${escapeHtml(l.ProcessName)}', '${escapeHtml(l.ProcessType || "")}', '${escapeHtml(l.Work)}')">실적처리</button>`);
         actions.push(`<button class="btn btn-secondary btn-xs" onclick="openLotStopModal('${escapeHtml(l.Lot)}', ${l.Seq})">중지</button>`);
       }
       if (l.LotStatus === "중지" && l.ActiveStopID) {
@@ -952,8 +977,8 @@ function createSimpleSheet(cfg) {
       .join("");
   }
 
-  async function load() {
-    if (cfg.beforeLoad) await cfg.beforeLoad();
+  async function load(arg) {
+    if (cfg.beforeLoad) await cfg.beforeLoad(arg);
     const data = await cfg.fetchRows();
     rows = data.map((r) => ({ ...r, _isNew: false, _dirty: false, _checked: false }));
     render();
@@ -1153,9 +1178,9 @@ const managementSheet = createSimpleSheet({
   colSpan: 16,
   emptyText: "조회된 관리번호 데이터가 없습니다.",
   focusSelector: '[data-field="Name"]',
-  beforeLoad: async () => {
+  beforeLoad: async (preferredMgmt) => {
     const sel = document.getElementById("mgmt-code-filter");
-    await syncManagementFilter(mgmtMetaLoaded ? sel.value : "전체");
+    await syncManagementFilter(preferredMgmt || (mgmtMetaLoaded ? sel.value : "전체"));
   },
   fetchRows: () => api.getManagements(document.getElementById("mgmt-code-filter").value || "전체"),
   parseField: (field, val) => (field === "Routing" || field === "LotSize" ? Number(val) : val),
@@ -1225,8 +1250,8 @@ const managementSheet = createSimpleSheet({
   uploadExcel: (file) => api.uploadManagementExcel(file, "SYSTEM"),
 });
 
-async function loadManagementSheet() {
-  await managementSheet.load();
+async function loadManagementSheet(preferredMgmt) {
+  await managementSheet.load(preferredMgmt);
 }
 
 /* ---------- 8. 불량코드 (dbo.Defect 스프레드시트) ---------- */
@@ -1679,7 +1704,328 @@ async function saveMaterialMoves() {
   }
 }
 
-/* ---------- 5-3. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: TreeGrid) ---------- */
+/* ---------- 5-3. 기종별 사양입력 (dbo.ManagementSpec - 참조 이미지 UI) ---------- */
+let mspecMgmtOptions = [];
+let mspecProcessOptions = [];
+let mspecSpecOptions = [];
+let mspecRows = [];
+let mspecChangedFields = new Set();
+
+function _mapSpecToMgmtField(specCode, specName) {
+  const nameL = String(specName || "").toLowerCase();
+  if (nameL.includes("메모리") || nameL.includes("memory")) return "Memory";
+  if (nameL.includes("pcb")) return "PCB";
+  if (nameL.includes("렌즈") || nameL.includes("lens")) return "Lens";
+  if (nameL.includes("배터리") || nameL.includes("battery")) return "Battery";
+  if (nameL.includes("cpu")) return "CPU";
+  if (
+    nameL.includes("디스플레이") ||
+    nameL.includes("display") ||
+    nameL.includes("패널") ||
+    nameL.includes("screen") ||
+    nameL.includes("화면")
+  ) {
+    return "Screen";
+  }
+  const fallback = {
+    1: "Memory", 100: "Memory",
+    2: "PCB", 101: "PCB",
+    3: "Lens", 102: "Lens", 103: "Lens",
+    4: "Battery", 104: "Battery",
+    5: "Screen", 6: "Screen", 105: "Screen", 106: "Screen",
+  };
+  return fallback[Number(specCode)] || null;
+}
+
+function syncMspecInfoPreview(changedSpecRow) {
+  const mgmtCode = document.getElementById("mspec-mgmt-select").value;
+  const mgmt = mspecMgmtOptions.find((x) => x.Management === mgmtCode);
+  if (!mgmt || !changedSpecRow) return;
+
+  const targetField = _mapSpecToMgmtField(changedSpecRow.Spec, changedSpecRow.SpecName);
+  if (!targetField) return;
+
+  const matchingValues = mspecRows
+    .filter((r) => _mapSpecToMgmtField(r.Spec, r.SpecName) === targetField && String(r.Value ?? "").trim() !== "")
+    .map((r) => String(r.Value).trim());
+
+  if (matchingValues.length > 0) {
+    mgmt[targetField] = matchingValues.join(" ");
+    mspecChangedFields.add(targetField);
+    renderMspecInfoVertical(mgmtCode);
+  }
+}
+
+function renderMspecInfoVertical(selectedMgmt) {
+  const container = document.getElementById("mspec-info-body");
+  if (!container) return;
+  const m = mspecMgmtOptions.find((x) => x.Management === selectedMgmt);
+  if (!m) {
+    container.innerHTML = `<div class="empty-state">기종 정보를 찾을 수 없습니다.</div>`;
+    return;
+  }
+  const rows = [
+    ["기종", `<span class="mono">${escapeHtml(m.Management)}</span>`, null],
+    ["기종명", escapeHtml(m.Name || "-"), null],
+    ["Routing", escapeHtml(m.Routing), null],
+    ["거래선", escapeHtml(m.Customer || "-"), null],
+    ["메모리", escapeHtml(m.Memory || "-"), "Memory"],
+    ["PCB", escapeHtml(m.PCB || "-"), "PCB"],
+    ["Lens", escapeHtml(m.Lens || "-"), "Lens"],
+    ["Battery", escapeHtml(m.Battery || "-"), "Battery"],
+    ["CPU", escapeHtml(m.CPU || "-"), "CPU"],
+    ["Screen", escapeHtml(m.Screen || "-"), "Screen"],
+    ["LotSize", escapeHtml(m.LotSize), null],
+    ["수정일시", `<span class="mono">${m.EventTime ? m.EventTime.replace("T", " ").slice(0, 19) : "-"}</span>`, null],
+    ["수정자", escapeHtml(m.EventUser || "-"), null],
+  ];
+  container.innerHTML = `
+    <table class="mspec-info-table">
+      <thead><tr><th>항목</th><th>정보</th></tr></thead>
+      <tbody>
+        ${rows.map(([k, v, field]) => {
+          const changed = field && mspecChangedFields.has(field);
+          return `<tr><th>${k}</th><td${changed ? ' style="background:#fef08a;font-weight:700;" title="저장 시 기종정보에 반영됩니다"' : ""}>${v}</td></tr>`;
+        }).join("")}
+      </tbody>
+    </table>`;
+}
+
+function renderMspecTable() {
+  const tbody = document.getElementById("mspec-sheet-tbody");
+  const countEl = document.getElementById("mspec-row-count");
+  const checkAllEl = document.getElementById("mspec-check-all");
+  countEl.textContent = `${mspecRows.length}건`;
+  checkAllEl.checked = mspecRows.length > 0 && mspecRows.every((r) => r._checked);
+
+  if (!mspecRows.length) {
+    tbody.innerHTML = `<tr><td colspan="15" class="empty-state">조회된 사양 데이터가 없습니다. [+ 추가]로 등록하세요.</td></tr>`;
+    return;
+  }
+
+  tbody.innerHTML = mspecRows
+    .map((row, idx) => {
+      const rowCls = [
+        row._isNew ? "row-new" : row._dirty ? "row-dirty" : "",
+        row._checked ? "row-selected" : "",
+      ].filter(Boolean).join(" ");
+
+      const stateHtml = row._isNew
+        ? `<span class="row-state-badge row-state-new">신규</span>`
+        : row._dirty
+          ? `<span class="row-state-badge row-state-dirty">수정됨</span>`
+          : `<span class="row-state-badge row-state-saved">정상</span>`;
+
+      const isNumeric = row.SpecType === "숫자";
+      const comboStr = String(row.COMBO || "없음");
+      const hasCombo = !isNumeric && comboStr !== "없음" && comboStr.trim() !== "";
+
+      const procOpts =
+        `<option value="0" ${Number(row.Process) === 0 ? "selected" : ""}>선택</option>` +
+        mspecProcessOptions
+          .map((p) => `<option value="${p.Process}" ${Number(row.Process) === Number(p.Process) ? "selected" : ""}>${p.Process} · ${escapeHtml(p.Name)}</option>`)
+          .join("");
+      const specOpts = mspecSpecOptions
+        .map((s) => `<option value="${s.Spec}" ${Number(row.Spec) === Number(s.Spec) ? "selected" : ""}>${s.Spec} · ${escapeHtml(s.Name)}</option>`)
+        .join("");
+
+      const processCell = row._isNew
+        ? `<td colspan="2"><select class="sheet-cell-select mspec-field" data-idx="${idx}" data-field="Process">${procOpts}</select></td>`
+        : `<td class="sheet-cell-readonly mono" style="text-align:center;">${escapeHtml(row.Process)}</td>
+           <td class="sheet-cell-readonly">${escapeHtml(row.ProcName || "-")}</td>`;
+
+      const specCell = row._isNew
+        ? `<td colspan="2"><select class="sheet-cell-select mspec-field" data-idx="${idx}" data-field="Spec">${specOpts}</select></td>`
+        : `<td class="sheet-cell-readonly mono" style="text-align:center;">${escapeHtml(row.Spec)}</td>
+           <td class="sheet-cell-readonly">${escapeHtml(row.SpecName || "-")}</td>`;
+
+      let valueInputHtml = "";
+      if (hasCombo) {
+        const opts = comboStr.split(",").map((s) => s.trim()).filter(Boolean);
+        valueInputHtml = `
+          <select class="sheet-cell-select mspec-field" data-idx="${idx}" data-field="Value">
+            <option value="">선택</option>
+            ${opts.map((o) => `<option value="${escapeHtml(o)}" ${String(row.Value) === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+          </select>`;
+      } else {
+        valueInputHtml = `
+          <input type="text" maxlength="50" class="sheet-cell-input mono mspec-field"
+            data-idx="${idx}" data-field="Value" value="${escapeHtml(row.Value)}" placeholder="${isNumeric ? "숫자 입력" : "지정값"}" />`;
+      }
+
+      const dateStr = row.EventTime ? row.EventTime.slice(0, 10) : "-";
+      return `
+        <tr class="${rowCls}" data-idx="${idx}">
+          <td class="col-check">
+            <input type="checkbox" class="mspec-row-check" data-idx="${idx}" ${row._checked ? "checked" : ""} />
+          </td>
+          <td class="col-num">${idx + 1}</td>
+          <td class="sheet-cell-readonly mono">${escapeHtml(row.Management)}</td>
+          ${processCell}
+          ${specCell}
+          <td class="sheet-cell-readonly" style="text-align:center;">${escapeHtml(row.SpecType || "-")}</td>
+          <td class="sheet-cell-readonly" style="font-size:11.5px;">${escapeHtml(comboStr)}</td>
+          <td class="mspec-edit-cell">${valueInputHtml}</td>
+          <td class="mspec-edit-cell">
+            <input type="number" step="any" class="sheet-cell-input mono mspec-field" data-idx="${idx}" data-field="Min"
+              value="${escapeHtml(row.Min ?? 0)}" style="text-align:right;" />
+          </td>
+          <td class="mspec-edit-cell">
+            <input type="number" step="any" class="sheet-cell-input mono mspec-field" data-idx="${idx}" data-field="Max"
+              value="${escapeHtml(row.Max ?? 0)}" style="text-align:right;" />
+          </td>
+          <td class="sheet-cell-readonly mono" style="text-align:center;">${escapeHtml(dateStr)}</td>
+          <td>
+            <input type="text" maxlength="50" class="sheet-cell-input mspec-field" data-idx="${idx}" data-field="EventUser"
+              value="${escapeHtml(row.EventUser || "SYSTEM")}" />
+          </td>
+          <td style="text-align:center;">${stateHtml}</td>
+        </tr>`;
+    })
+    .join("");
+}
+
+async function loadManagementSpecView(preferredMgmt) {
+  const [mgmts, procs, specs] = await Promise.all([
+    api.getManagements("전체"),
+    api.getProcesses("전체"),
+    api.getSpecs(),
+  ]);
+  mspecMgmtOptions = mgmts;
+  mspecProcessOptions = procs;
+  mspecSpecOptions = specs;
+
+  const sel = document.getElementById("mspec-mgmt-select");
+  const target = preferredMgmt || sel.value || (mgmts[0]?.Management || "");
+  sel.innerHTML = mgmts
+    .map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
+    .join("");
+  if (target && Array.from(sel.options).some((o) => o.value === target)) {
+    sel.value = target;
+  }
+
+  const activeMgmt = sel.value;
+  mspecChangedFields.clear();
+  renderMspecInfoVertical(activeMgmt);
+  if (!activeMgmt) {
+    mspecRows = [];
+    renderMspecTable();
+    return;
+  }
+
+  const data = await api.getManagementSpecs(activeMgmt, undefined, true);
+  mspecRows = data.map((r) => ({
+    ...r,
+    _isNew: Boolean(r.IsTemplate),
+    _dirty: Boolean(r.IsTemplate),
+    _checked: false,
+  }));
+  renderMspecTable();
+}
+
+function addMspecRow() {
+  const mgmt = document.getElementById("mspec-mgmt-select").value;
+  if (!mgmt) {
+    toast("먼저 기종을 선택하세요.", "error");
+    return;
+  }
+  const firstSpec = mspecSpecOptions[0];
+  mspecRows.push({
+    Management: mgmt,
+    Process: mspecProcessOptions[0]?.Process || 20,
+    ProcName: mspecProcessOptions[0]?.Name || "",
+    Spec: firstSpec?.Spec || 1,
+    SpecName: firstSpec?.Name || "",
+    SpecType: firstSpec?.Type || "숫자",
+    COMBO: firstSpec?.COMBO || "없음",
+    Value: "",
+    Min: 0,
+    Max: 0,
+    EventTime: null,
+    EventUser: "SYSTEM",
+    _isNew: true,
+    _dirty: true,
+    _checked: true,
+  });
+  renderMspecTable();
+  const tbody = document.getElementById("mspec-sheet-tbody");
+  const lastTr = tbody?.lastElementChild;
+  if (lastTr) lastTr.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+async function saveMspecSheet() {
+  const targets = mspecRows.filter((r) => r._isNew || r._dirty);
+  if (!targets.length) {
+    toast("저장할 변경 사항이 없습니다.", "info");
+    return;
+  }
+  const payloadRows = [];
+  for (const r of targets) {
+    const proc = Number(r.Process);
+    const spec = Number(r.Spec);
+    if (!proc || proc < 1) {
+      toast(`사양 ${spec}(${r.SpecName || ""})의 공정을 선택하세요.`, "error");
+      return;
+    }
+    if (!spec || spec < 1) {
+      toast("사양 코드를 선택하세요.", "error");
+      return;
+    }
+    payloadRows.push({
+      Management: r.Management,
+      Process: Math.trunc(proc),
+      Spec: Math.trunc(spec),
+      Value: String(r.Value ?? "").trim(),
+      Min: Number(r.Min) || 0,
+      Max: Number(r.Max) || 0,
+      EventUser: String(r.EventUser || "SYSTEM").trim() || "SYSTEM",
+    });
+  }
+  try {
+    const res = await api.saveManagementSpecsBulk(payloadRows);
+    if (res.failed > 0) {
+      toast(`저장 ${res.saved}건, 실패 ${res.failed}건: ${res.errors[0].error}`, "error");
+    } else {
+      toast(`${res.saved}건이 저장되었습니다. (dbo.ManagementSpec)`, "success");
+    }
+    await loadManagementSpecView(document.getElementById("mspec-mgmt-select").value);
+  } catch (err) {
+    toast(`저장 오류: ${err.message}`, "error");
+  }
+}
+
+async function deleteSelectedMspecs() {
+  const checked = mspecRows.filter((r) => r._checked);
+  if (!checked.length) {
+    toast("삭제할 행을 체크박스로 선택하세요.", "info");
+    return;
+  }
+  if (!window.confirm(`선택한 ${checked.length}건을 삭제하시겠습니까?`)) return;
+
+  const existing = checked.filter((r) => !r._isNew);
+  let deleted = 0;
+  let failed = 0;
+  let lastErr = "";
+  for (const row of existing) {
+    try {
+      await api.deleteManagementSpec(row.Management, row.Process, row.Spec);
+      deleted++;
+    } catch (err) {
+      failed++;
+      lastErr = err.message;
+    }
+  }
+  const removedNew = checked.length - existing.length;
+  mspecRows = mspecRows.filter((r) => !(r._checked && r._isNew));
+  if (failed > 0) {
+    toast(`삭제 ${deleted}건, 실패 ${failed}건: ${lastErr}`, "error");
+  } else {
+    toast(`삭제 완료 (DB ${deleted}건${removedNew ? `, 미저장 행 ${removedNew}건 제거` : ""})`, "success");
+  }
+  await loadManagementSpecView(document.getElementById("mspec-mgmt-select").value);
+}
+
+/* ---------- 5-4. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: TreeGrid) ---------- */
 let bomSheetRows = [];
 let bomCollapsedNodes = new Set();
 
@@ -2150,16 +2496,275 @@ async function updateLotCreateLines(lines) {
   lineSelect.disabled = factoryLines.length === 0;
 }
 
-async function openLotRunModal(lotId, routingNo, processCode, processName, work) {
-  const [machines, defects] = await Promise.all([api.getMachines(), api.getDefects(processCode || undefined)]);
+let lrSpecItems = [];
+let lrSpecDirty = false;
+let lrSpecSavedOnce = false;
+
+function _computeAutoJudgment(spec, rawVal) {
+  const val = String(rawVal ?? "").trim();
+  if (!val) return "";
+  if (spec.SpecType === "숫자") {
+    const num = Number(val);
+    if (Number.isNaN(num)) return "NG";
+    const min = Number(spec.Min);
+    const max = Number(spec.Max);
+    if (!Number.isNaN(min) && !Number.isNaN(max) && max > min) {
+      return num >= min && num <= max ? "OK" : "NG";
+    }
+    return "OK";
+  }
+  const stdVal = String(spec.Value || "").trim();
+  if (stdVal && stdVal.toUpperCase() !== "XXX") {
+    return val === stdVal ? "OK" : "NG";
+  }
+  return "OK";
+}
+
+function updateLrSpecBadge() {
+  const badgeEl = document.getElementById("lr-spec-summary-badge");
+  const submitBtn = document.getElementById("btn-lr-submit");
+  if (!badgeEl) return;
+
+  if (!lrSpecItems.length) {
+    badgeEl.className = "badge spec-badge-pending";
+    badgeEl.textContent = "등록된 사양 없음";
+    if (submitBtn) submitBtn.textContent = "실적 처리";
+    return;
+  }
+
+  const allEntered = lrSpecItems.every((it) => String(it.Result ?? "").trim() !== "" && (it.Judgment === "OK" || it.Judgment === "NG"));
+  const hasNg = lrSpecItems.some((it) => it.Judgment === "NG");
+
+  if (!allEntered) {
+    badgeEl.className = "badge spec-badge-pending";
+    badgeEl.textContent = "미입력";
+  } else if (hasNg) {
+    badgeEl.className = "badge spec-badge-ng";
+    badgeEl.textContent = lrSpecDirty || !lrSpecSavedOnce ? "NG (미저장)" : "NG (저장됨)";
+  } else {
+    badgeEl.className = "badge spec-badge-ok";
+    badgeEl.textContent = lrSpecDirty || !lrSpecSavedOnce ? "OK (미저장)" : "OK (저장됨)";
+  }
+  if (submitBtn) {
+    submitBtn.textContent = lrSpecDirty || !lrSpecSavedOnce ? "검사실적 저장 후 실적 처리" : "실적 처리";
+  }
+}
+
+function renderLrSpecTable() {
+  const bodyEl = document.getElementById("lr-spec-body");
+  if (!bodyEl) return;
+
+  if (!lrSpecItems.length) {
+    bodyEl.innerHTML = `<div class="empty-state" style="padding:12px;">해당 관리번호/공정에 등록된 사양(ManagementSpec)이 없습니다.</div>`;
+    updateLrSpecBadge();
+    return;
+  }
+
+  bodyEl.innerHTML = `
+    <table class="spec-entry-table">
+      <thead>
+        <tr>
+          <th style="width:62px;">코드</th>
+          <th>검사항목</th>
+          <th style="width:130px;">기준값</th>
+          <th style="width:140px;">측정값 입력</th>
+          <th style="width:86px;">판정</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${lrSpecItems.map((it, idx) => {
+          const isNumeric = it.SpecType === "숫자";
+          const stdLabel = isNumeric
+            ? `${it.Min} ~ ${it.Max}`
+            : (it.COMBO && it.COMBO !== "없음" ? it.COMBO : (it.Value || "-"));
+
+          let inputHtml = "";
+          if (!isNumeric && it.COMBO && it.COMBO !== "없음") {
+            const opts = it.COMBO.split(",").map((s) => s.trim()).filter(Boolean);
+            inputHtml = `
+              <select class="sheet-cell-select lr-spec-result" data-idx="${idx}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;">
+                <option value="">선택</option>
+                ${opts.map((o) => `<option value="${escapeHtml(o)}" ${it.Result === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+              </select>`;
+          } else {
+            inputHtml = `
+              <input type="${isNumeric ? "number" : "text"}" ${isNumeric ? 'step="any"' : ""}
+                class="sheet-cell-input mono lr-spec-result" data-idx="${idx}"
+                value="${escapeHtml(it.Result)}" placeholder="${isNumeric ? "수치 입력" : "결과 입력"}"
+                style="height:30px;border:1px solid #cbd5e1;border-radius:4px;" />`;
+          }
+
+          return `
+            <tr data-idx="${idx}">
+              <td class="mono">${it.Spec}</td>
+              <td>${escapeHtml(it.SpecName)}</td>
+              <td class="mono" style="color:var(--muted);">${escapeHtml(stdLabel)}</td>
+              <td>${inputHtml}</td>
+              <td>
+                <select class="sheet-cell-select lr-spec-judgment" data-idx="${idx}"
+                  style="height:30px;border:1px solid #cbd5e1;border-radius:4px;font-weight:700;color:${it.Judgment === "NG" ? "var(--danger)" : it.Judgment === "OK" ? "var(--success)" : "var(--muted)"};">
+                  <option value="" ${!it.Judgment ? "selected" : ""}>-</option>
+                  <option value="OK" ${it.Judgment === "OK" ? "selected" : ""}>OK</option>
+                  <option value="NG" ${it.Judgment === "NG" ? "selected" : ""}>NG</option>
+                </select>
+              </td>
+            </tr>`;
+        }).join("")}
+      </tbody>
+    </table>`;
+  updateLrSpecBadge();
+}
+
+async function saveLrSpecResultsOnly() {
+  const lotId = document.getElementById("lr-lot").value;
+  const seq = Number(document.getElementById("lr-seq").value);
+  const user = document.getElementById("lr-user").value.trim() || "SYSTEM";
+
+  if (!lrSpecItems.length) {
+    toast("저장할 검사항목이 없습니다.", "info");
+    return false;
+  }
+  const missing = lrSpecItems.filter((it) => String(it.Result ?? "").trim() === "" || !["OK", "NG"].includes(it.Judgment));
+  if (missing.length > 0) {
+    toast(`미입력 검사항목이 있습니다: ${missing.map((m) => m.SpecName).join(", ")}`, "error");
+    return false;
+  }
+
+  const res = await api.saveSpecResults({
+    Lot: lotId,
+    Seq: seq,
+    Specs: lrSpecItems.map((it) => ({
+      Spec: Number(it.Spec),
+      Result: String(it.Result).trim(),
+      Judgment: it.Judgment,
+    })),
+    EventUser: user,
+  });
+  lrSpecDirty = false;
+  lrSpecSavedOnce = true;
+  updateLrSpecBadge();
+  toast(res.message || "검사실적이 저장되었습니다.", "success");
+  return true;
+}
+
+let lrDefectOptions = [];
+let lrDefectRows = [];
+
+function createInitialLrDefectRows() {
+  return Array.from({ length: 5 }, () => ({ Defect: "", Qty: 0 }));
+}
+
+function updateLrDefectTotal() {
+  const total = lrDefectRows.reduce((sum, r) => sum + (r.Defect && Number(r.Qty) > 0 ? Math.trunc(Number(r.Qty)) : 0), 0);
+  const el = document.getElementById("lr-defect-total");
+  if (el) {
+    el.textContent = `불량 합계: ${total}`;
+    el.className = `badge ${total > 0 ? "spec-badge-ng" : "badge-idle"}`;
+  }
+}
+
+function renderLrDefectRows() {
+  const tbody = document.getElementById("lr-defect-tbody");
+  if (!tbody) return;
+  const optHtml =
+    `<option value="">선택 안 함</option>` +
+    lrDefectOptions.map((d) => `<option value="${escapeHtml(d.Defect)}">${escapeHtml(d.Defect)} · ${escapeHtml(d.Name)}</option>`).join("");
+
+  tbody.innerHTML = lrDefectRows
+    .map(
+      (r, idx) => `
+      <tr data-idx="${idx}">
+        <td style="text-align:center;color:var(--muted);">${idx + 1}</td>
+        <td>
+          <select class="sheet-cell-select lr-defect-code" data-idx="${idx}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;">
+            ${optHtml}
+          </select>
+        </td>
+        <td>
+          <input type="number" min="0" class="sheet-cell-input mono lr-defect-qty" data-idx="${idx}"
+            value="${escapeHtml(r.Qty)}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;text-align:right;" />
+        </td>
+      </tr>`
+    )
+    .join("");
+
+  tbody.querySelectorAll(".lr-defect-code").forEach((sel) => {
+    const idx = Number(sel.dataset.idx);
+    if (lrDefectRows[idx]) sel.value = lrDefectRows[idx].Defect || "";
+  });
+  updateLrDefectTotal();
+}
+
+function maybeAppendLrDefectRow() {
+  // 현재 모든 행에 불량코드가 선택되고 수량이 0보다 크게 입력되면 새 행 자동 추가
+  const allFilled = lrDefectRows.length > 0 && lrDefectRows.every((r) => r.Defect && Number(r.Qty) > 0);
+  if (allFilled) {
+    lrDefectRows.push({ Defect: "", Qty: 0 });
+    renderLrDefectRows();
+    const tbody = document.getElementById("lr-defect-tbody");
+    const lastTr = tbody?.lastElementChild;
+    if (lastTr) lastTr.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+}
+
+async function openLotRunModal(lotId, seq, routingNo, management, processCode, processName, processType, work) {
+  const isInspection = String(processType || "").trim() === "검사공정";
+  const card = document.getElementById("modal-lot-run-card");
+  const specSection = document.getElementById("lr-spec-section");
+  const step2Label = document.getElementById("lr-step2-label");
+
+  const reqs = [api.getMachines(), api.getDefects(processCode || undefined)];
+  if (isInspection) {
+    reqs.push(api.getManagementSpecs(management, processCode || undefined));
+    reqs.push(api.getSpecResults(lotId, seq));
+  }
+  const [machines, defects, mgmtSpecs = [], existingResults = []] = await Promise.all(reqs);
+
   document.getElementById("lr-lot").value = lotId;
+  document.getElementById("lr-seq").value = seq;
   document.getElementById("lr-routing-no").value = routingNo;
-  document.getElementById("lr-label").value = `${lotId} · ${processName} (${work})`;
+  document.getElementById("lr-process-type").value = processType || "";
+  document.getElementById("lr-label").value = `${lotId} (Seq ${seq}) · ${processName} [${processType || "-"}] (${work})`;
   document.getElementById("lr-machine").innerHTML = `<option value="">미사용/공백</option>` +
     machines.map((m) => `<option value="${escapeHtml(m.Machine)}">${escapeHtml(m.Machine)} · ${escapeHtml(m.Name)}</option>`).join("");
-  document.getElementById("lr-defect").innerHTML = `<option value="">없음</option>` +
-    defects.map((d) => `<option value="${escapeHtml(d.Defect)}">${escapeHtml(d.Defect)} · ${escapeHtml(d.Name)}</option>`).join("");
-  document.getElementById("lr-defect-qty").value = "0";
+
+  lrDefectOptions = defects;
+  lrDefectRows = createInitialLrDefectRows();
+  renderLrDefectRows();
+
+  lrSpecItems = [];
+  lrSpecDirty = false;
+  lrSpecSavedOnce = false;
+
+  if (isInspection) {
+    card.classList.add("modal-wide");
+    specSection.classList.remove("hidden");
+    step2Label.classList.remove("hidden");
+
+    const savedMap = new Map(existingResults.map((r) => [Number(r.Spec), r]));
+    lrSpecItems = mgmtSpecs.map((s) => {
+      const saved = savedMap.get(Number(s.Spec));
+      return {
+        Spec: s.Spec,
+        SpecName: s.SpecName,
+        SpecType: s.SpecType,
+        COMBO: s.COMBO,
+        Value: s.Value,
+        Min: s.Min,
+        Max: s.Max,
+        Result: saved ? saved.Result : "",
+        Judgment: saved ? saved.Judgment : "",
+      };
+    });
+    lrSpecSavedOnce = lrSpecItems.length > 0 && lrSpecItems.every((it) => savedMap.has(Number(it.Spec)));
+    renderLrSpecTable();
+  } else {
+    card.classList.remove("modal-wide");
+    specSection.classList.add("hidden");
+    step2Label.classList.add("hidden");
+    document.getElementById("btn-lr-submit").textContent = "실적 처리";
+  }
+
   openModal("modal-lot-run");
 }
 
@@ -2214,7 +2819,10 @@ function bindEvents() {
 
   document.getElementById("btn-refresh").addEventListener("click", () => refreshCurrentView());
   document.getElementById("btn-open-plan-modal").addEventListener("click", openPlanModal);
+  document.getElementById("lot-factory-filter").addEventListener("change", loadLots);
+  document.getElementById("lot-line-filter").addEventListener("change", loadLots);
   document.getElementById("lot-status-filter").addEventListener("change", loadLots);
+  document.getElementById("btn-lot-search").addEventListener("click", loadLots);
   document.getElementById("machine-factory-filter").addEventListener("change", loadMachines);
   document.getElementById("machine-status-filter").addEventListener("change", loadMachines);
 
@@ -2255,6 +2863,86 @@ function bindEvents() {
       }
     }
   });
+  // 기종별 사양입력 (dbo.ManagementSpec) 이벤트 바인딩
+  document.getElementById("mspec-mgmt-select").addEventListener("change", () => loadManagementSpecView());
+  document.getElementById("btn-mspec-search").addEventListener("click", () => loadManagementSpecView());
+  document.getElementById("btn-mspec-add").addEventListener("click", addMspecRow);
+  document.getElementById("btn-mspec-delete").addEventListener("click", deleteSelectedMspecs);
+  document.getElementById("btn-mspec-save").addEventListener("click", saveMspecSheet);
+  document.getElementById("btn-mspec-link-mgmt").addEventListener("click", async () => {
+    const mgmt = document.getElementById("mspec-mgmt-select").value;
+    if (!mgmt) { toast("기종을 선택하세요.", "error"); return; }
+    await openTab("managements", {
+      initialFilters: { "mgmt-code-filter": mgmt },
+      customTitle: `기종 · ${mgmt}`,
+      logKey: `Management=${mgmt}`,
+    });
+  });
+  document.getElementById("btn-mspec-link-bom").addEventListener("click", async () => {
+    const mgmt = document.getElementById("mspec-mgmt-select").value;
+    if (!mgmt) { toast("기종을 선택하세요.", "error"); return; }
+    await openTab("bom", {
+      initialFilters: { "bom-mgmt-filter": mgmt },
+      customTitle: `BOM · ${mgmt}`,
+      logKey: `Management=${mgmt}`,
+    });
+  });
+  document.getElementById("mspec-check-all").addEventListener("change", (e) => {
+    const checked = e.target.checked;
+    mspecRows.forEach((r) => { r._checked = checked; });
+    renderMspecTable();
+  });
+  const mspecTbody = document.getElementById("mspec-sheet-tbody");
+  mspecTbody.addEventListener("change", (e) => {
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !mspecRows[idx]) return;
+    if (e.target.classList.contains("mspec-row-check")) {
+      mspecRows[idx]._checked = e.target.checked;
+      const tr = e.target.closest("tr");
+      if (tr) tr.classList.toggle("row-selected", e.target.checked);
+      document.getElementById("mspec-check-all").checked =
+        mspecRows.length > 0 && mspecRows.every((r) => r._checked);
+      return;
+    }
+    const field = e.target.dataset.field;
+    if (!field) return;
+    if (field === "Process") {
+      mspecRows[idx].Process = Number(e.target.value);
+      const pMeta = mspecProcessOptions.find((p) => Number(p.Process) === Number(e.target.value));
+      mspecRows[idx].ProcName = pMeta?.Name || "";
+    } else if (field === "Spec") {
+      mspecRows[idx].Spec = Number(e.target.value);
+      const sMeta = mspecSpecOptions.find((s) => Number(s.Spec) === Number(e.target.value));
+      mspecRows[idx].SpecName = sMeta?.Name || "";
+      mspecRows[idx].SpecType = sMeta?.Type || "";
+      mspecRows[idx].COMBO = sMeta?.COMBO || "없음";
+      mspecRows[idx].Value = "";
+    } else if (field === "Min" || field === "Max") {
+      mspecRows[idx][field] = Number(e.target.value) || 0;
+    } else {
+      mspecRows[idx][field] = e.target.value;
+    }
+    if (!mspecRows[idx]._isNew) mspecRows[idx]._dirty = true;
+    if (field === "Value" || field === "Spec") {
+      syncMspecInfoPreview(mspecRows[idx]);
+    }
+    renderMspecTable();
+  });
+  mspecTbody.addEventListener("input", (e) => {
+    const idx = Number(e.target.dataset.idx);
+    const field = e.target.dataset.field;
+    if (Number.isNaN(idx) || !field || !mspecRows[idx]) return;
+    mspecRows[idx][field] = (field === "Min" || field === "Max") ? (Number(e.target.value) || 0) : e.target.value;
+    if (field === "Value") {
+      syncMspecInfoPreview(mspecRows[idx]);
+    }
+    if (!mspecRows[idx]._isNew && !mspecRows[idx]._dirty) {
+      mspecRows[idx]._dirty = true;
+      const tr = e.target.closest("tr");
+      if (tr) tr.classList.add("row-dirty");
+    }
+  });
+
   bomSheet.bind();
 
   // 공장 관리 (dbo.Factory 스프레드시트) 이벤트
@@ -2420,12 +3108,94 @@ function bindEvents() {
     } catch (err) { toast(err.message, "error"); }
   });
 
+  document.getElementById("btn-lr-save-spec").addEventListener("click", async () => {
+    try {
+      await saveLrSpecResultsOnly();
+    } catch (err) {
+      toast(`검사실적 저장 오류: ${err.message}`, "error");
+    }
+  });
+  document.getElementById("lr-spec-body").addEventListener("input", (e) => {
+    if (!e.target.classList.contains("lr-spec-result")) return;
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !lrSpecItems[idx]) return;
+    lrSpecItems[idx].Result = e.target.value;
+    const autoJ = _computeAutoJudgment(lrSpecItems[idx], e.target.value);
+    lrSpecItems[idx].Judgment = autoJ;
+    lrSpecDirty = true;
+    const tr = e.target.closest("tr");
+    const jSel = tr?.querySelector(".lr-spec-judgment");
+    if (jSel) {
+      jSel.value = autoJ;
+      jSel.style.color = autoJ === "NG" ? "var(--danger)" : autoJ === "OK" ? "var(--success)" : "var(--muted)";
+    }
+    updateLrSpecBadge();
+  });
+  document.getElementById("lr-spec-body").addEventListener("change", (e) => {
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !lrSpecItems[idx]) return;
+    if (e.target.classList.contains("lr-spec-result")) {
+      lrSpecItems[idx].Result = e.target.value;
+      const autoJ = _computeAutoJudgment(lrSpecItems[idx], e.target.value);
+      lrSpecItems[idx].Judgment = autoJ;
+      lrSpecDirty = true;
+      const tr = e.target.closest("tr");
+      const jSel = tr?.querySelector(".lr-spec-judgment");
+      if (jSel) {
+        jSel.value = autoJ;
+        jSel.style.color = autoJ === "NG" ? "var(--danger)" : autoJ === "OK" ? "var(--success)" : "var(--muted)";
+      }
+      updateLrSpecBadge();
+    } else if (e.target.classList.contains("lr-spec-judgment")) {
+      lrSpecItems[idx].Judgment = e.target.value;
+      lrSpecDirty = true;
+      e.target.style.color = e.target.value === "NG" ? "var(--danger)" : e.target.value === "OK" ? "var(--success)" : "var(--muted)";
+      updateLrSpecBadge();
+    }
+  });
+
+  document.getElementById("lr-defect-tbody").addEventListener("change", (e) => {
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !lrDefectRows[idx]) return;
+    if (e.target.classList.contains("lr-defect-code")) {
+      lrDefectRows[idx].Defect = e.target.value;
+    } else if (e.target.classList.contains("lr-defect-qty")) {
+      lrDefectRows[idx].Qty = Math.max(0, Math.trunc(Number(e.target.value) || 0));
+    }
+    updateLrDefectTotal();
+    maybeAppendLrDefectRow();
+  });
+  document.getElementById("lr-defect-tbody").addEventListener("input", (e) => {
+    if (!e.target.classList.contains("lr-defect-qty")) return;
+    const idx = Number(e.target.dataset.idx);
+    if (Number.isNaN(idx) || !lrDefectRows[idx]) return;
+    lrDefectRows[idx].Qty = Math.max(0, Math.trunc(Number(e.target.value) || 0));
+    updateLrDefectTotal();
+    maybeAppendLrDefectRow();
+  });
+
   document.getElementById("lot-run-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const dCode = document.getElementById("lr-defect").value;
-    const dQty = Number(document.getElementById("lr-defect-qty").value || 0);
-    const defects = dCode && dQty > 0 ? [{ Defect: dCode, Qty: dQty }] : [];
+    const processType = document.getElementById("lr-process-type").value;
+    const isInspection = processType === "검사공정";
+
     try {
+      // 검사공정이고 사양이 있으면 검사실적을 먼저 저장
+      if (isInspection && lrSpecItems.length > 0 && (lrSpecDirty || !lrSpecSavedOnce)) {
+        const specOk = await saveLrSpecResultsOnly();
+        if (!specOk) return;
+      }
+
+      // 수량이 0인 항목 및 불량코드 미선택 항목은 저장하지 않음 (중복 코드는 수량 합산)
+      const defectMap = new Map();
+      for (const row of lrDefectRows) {
+        const code = String(row.Defect || "").trim();
+        const qty = Math.trunc(Number(row.Qty) || 0);
+        if (!code || qty <= 0) continue;
+        defectMap.set(code, (defectMap.get(code) || 0) + qty);
+      }
+      const defects = Array.from(defectMap.entries()).map(([Defect, Qty]) => ({ Defect, Qty }));
+
       const res = await api.runLotProcess({
         Lot: document.getElementById("lr-lot").value,
         RoutingNo: Number(document.getElementById("lr-routing-no").value),

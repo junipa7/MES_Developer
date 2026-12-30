@@ -46,6 +46,7 @@ from app.schemas.mes_schemas import (
     MachineReleaseRequest,
     MachineStopRequest,
     ManagementSaveRequest,
+    ManagementSpecSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
     ProcessSaveRequest,
@@ -359,12 +360,22 @@ def create_lots(db: Session, payload: LotCreateRequest) -> dict:
     return {"ok": True, "created_lots": created_lots, "message": f"{len(created_lots)}건의 LOT가 생성되었습니다."}
 
 
-def list_lots(db: Session, status: str | None = None, plan_id: int | None = None) -> list[dict]:
+def list_lots(
+    db: Session,
+    status: str | None = None,
+    plan_id: int | None = None,
+    factory: int | None = None,
+    line: int | None = None,
+) -> list[dict]:
     query = db.query(Lot)
     if status:
         query = query.filter(Lot.LotStatus == status)
     if plan_id:
         query = query.filter(Lot.PlanID == plan_id)
+    if factory is not None:
+        query = query.filter(Lot.Factory == factory)
+    if line is not None:
+        query = query.filter(Lot.Line == line)
     rows = query.order_by(Lot.EventTime.desc()).all()
 
     mgmts = {m.Management: m.Name for m in db.query(Management).all()}
@@ -1625,6 +1636,260 @@ def list_material_moves(db: Session, limit: int = 50) -> list[dict]:
         }
         for r in rows
     ]
+
+
+# ---------- 기종별 사양입력(dbo.ManagementSpec) 관리 ----------
+def list_management_specs(
+    db: Session,
+    management: str,
+    process: int | None = None,
+    include_template: bool = False,
+) -> list[dict]:
+    mgmt = (management or "").strip()
+    specs = {s.Spec: s for s in db.query(Spec).all()}
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+
+    q = db.query(ManagementSpec).filter(ManagementSpec.Management == mgmt)
+    if process is not None:
+        q = q.filter(ManagementSpec.Process == process)
+    rows = q.order_by(ManagementSpec.Process.asc(), ManagementSpec.Spec.asc()).all()
+
+    if not rows and include_template and process is None:
+        now = datetime.now()
+        return [
+            {
+                "Management": mgmt,
+                "Process": 0,
+                "ProcName": "",
+                "Spec": s.Spec,
+                "SpecName": s.Name,
+                "SpecType": s.Type,
+                "COMBO": s.COMBO,
+                "Value": "",
+                "Min": 0.0,
+                "Max": 0.0,
+                "EventTime": now.isoformat(),
+                "EventUser": "SYSTEM",
+                "IsTemplate": True,
+            }
+            for s in db.query(Spec).order_by(Spec.Spec.asc()).all()
+        ]
+
+    return [
+        {
+            "Management": r.Management,
+            "Process": r.Process,
+            "ProcName": procs.get(r.Process, str(r.Process)),
+            "Spec": r.Spec,
+            "SpecName": specs[r.Spec].Name if r.Spec in specs else str(r.Spec),
+            "SpecType": specs[r.Spec].Type if r.Spec in specs else "",
+            "COMBO": specs[r.Spec].COMBO if r.Spec in specs else "",
+            "Value": r.Value,
+            "Min": float(r.Min),
+            "Max": float(r.Max),
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+            "EventUser": r.EventUser,
+            "IsTemplate": False,
+        }
+        for r in rows
+    ]
+
+
+def _resolve_management_field(spec_code: int, spec_name: str) -> str | None:
+    name_l = (spec_name or "").lower()
+    if "메모리" in name_l or "memory" in name_l:
+        return "Memory"
+    if "pcb" in name_l:
+        return "PCB"
+    if "렌즈" in name_l or "lens" in name_l:
+        return "Lens"
+    if "배터리" in name_l or "battery" in name_l:
+        return "Battery"
+    if "cpu" in name_l:
+        return "CPU"
+    if "디스플레이" in name_l or "display" in name_l or "패널" in name_l or "screen" in name_l or "화면" in name_l:
+        return "Screen"
+    fallback = {
+        1: "Memory", 100: "Memory",
+        2: "PCB", 101: "PCB",
+        3: "Lens", 102: "Lens", 103: "Lens",
+        4: "Battery", 104: "Battery",
+        5: "Screen", 6: "Screen", 105: "Screen", 106: "Screen",
+    }
+    return fallback.get(spec_code)
+
+
+def _sync_management_from_specs(
+    db: Session,
+    mgmt: str,
+    spec_code: int,
+    spec_name: str,
+    user: str,
+) -> tuple[str | None, str | None]:
+    field = _resolve_management_field(spec_code, spec_name)
+    if not field:
+        return None, None
+
+    specs_map = {s.Spec: s.Name for s in db.query(Spec).all()}
+    spec_rows = (
+        db.query(ManagementSpec)
+        .filter(ManagementSpec.Management == mgmt)
+        .order_by(ManagementSpec.Process.asc(), ManagementSpec.Spec.asc())
+        .all()
+    )
+    matched_values = [
+        str(r.Value).strip()
+        for r in spec_rows
+        if _resolve_management_field(r.Spec, specs_map.get(r.Spec, "")) == field
+        and r.Value is not None
+        and str(r.Value).strip() != ""
+    ]
+    if not matched_values:
+        return None, None
+
+    combined = " ".join(matched_values)[:50]
+    mgmt_row = db.query(Management).filter(Management.Management == mgmt).first()
+    if not mgmt_row:
+        return None, None
+
+    setattr(mgmt_row, field, combined)
+    mgmt_row.EventTime = datetime.now()
+    mgmt_row.EventUser = user
+    db.commit()
+    return field, combined
+
+
+def save_management_spec(db: Session, payload: ManagementSpecSaveRequest) -> dict:
+    mgmt = payload.Management.strip()
+    user = (payload.EventUser or "SYSTEM").strip() or "SYSTEM"
+    val = str(payload.Value if payload.Value is not None else "").strip()
+
+    proc_row = db.query(Process).filter(Process.Process == payload.Process).first()
+    spec_row = db.query(Spec).filter(Spec.Spec == payload.Spec).first()
+
+    if _is_mssql():
+        _exec_sp(
+            db,
+            """EXEC dbo.ManagementSpec_Save
+                :Management, :Process, :ProcName, :Spec, :Name,
+                :Type, :Combo, :Value, :Min, :Max, :EventTime, :EventUser""",
+            {
+                "Management": mgmt,
+                "Process": payload.Process,
+                "ProcName": proc_row.Name if proc_row else "",
+                "Spec": payload.Spec,
+                "Name": spec_row.Name if spec_row else "",
+                "Type": spec_row.Type if spec_row else "",
+                "Combo": spec_row.COMBO if spec_row else "",
+                "Value": val,
+                "Min": str(payload.Min),
+                "Max": str(payload.Max),
+                "EventTime": datetime.now(),
+                "EventUser": user,
+            },
+        )
+        synced_field, synced_val = _sync_management_from_specs(
+            db, mgmt, payload.Spec, spec_row.Name if spec_row else "", user
+        )
+        sync_note = f" → 기종정보 {synced_field}={synced_val}" if synced_field else ""
+        return {
+            "ok": True,
+            "Management": mgmt,
+            "Process": payload.Process,
+            "Spec": payload.Spec,
+            "SyncedField": synced_field,
+            "SyncedValue": synced_val,
+            "message": f"사양 저장 완료 ({mgmt} / 공정 {payload.Process} / 사양 {payload.Spec}){sync_note}",
+        }
+
+    if not db.query(Management).filter(Management.Management == mgmt).first():
+        raise HTTPException(status_code=400, detail=f"ManagementSpec_Save : 관리번호 지정 오류[Management = {mgmt}]")
+    if not proc_row:
+        raise HTTPException(status_code=400, detail=f"ManagementSpec_Save : 공정 코드 지정 오류[Process = {payload.Process}]")
+    if not spec_row:
+        raise HTTPException(status_code=400, detail=f"ManagementSpec_Save : Spec 코드 지정 오류[Spec = {payload.Spec}]")
+
+    now = datetime.now()
+    existing = (
+        db.query(ManagementSpec)
+        .filter(
+            ManagementSpec.Management == mgmt,
+            ManagementSpec.Process == payload.Process,
+            ManagementSpec.Spec == payload.Spec,
+        )
+        .first()
+    )
+    if existing:
+        existing.Value = val
+        existing.Min = payload.Min
+        existing.Max = payload.Max
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(ManagementSpec(
+            Management=mgmt,
+            Process=payload.Process,
+            Spec=payload.Spec,
+            Value=val,
+            Min=payload.Min,
+            Max=payload.Max,
+            EventTime=now,
+            EventUser=user,
+        ))
+    db.commit()
+    synced_field, synced_val = _sync_management_from_specs(
+        db, mgmt, payload.Spec, spec_row.Name if spec_row else "", user
+    )
+    sync_note = f" → 기종정보 {synced_field}={synced_val}" if synced_field else ""
+    return {
+        "ok": True,
+        "Management": mgmt,
+        "Process": payload.Process,
+        "Spec": payload.Spec,
+        "SyncedField": synced_field,
+        "SyncedValue": synced_val,
+        "message": f"사양 저장 완료 ({mgmt} / 공정 {payload.Process} / 사양 {payload.Spec}){sync_note}",
+    }
+
+
+def delete_management_spec(db: Session, management: str, process: int, spec: int) -> dict:
+    if _is_mssql():
+        _exec_sp(
+            db,
+            "EXEC dbo.ManagementSpec_Delete :Management, :Process, :Spec",
+            {"Management": management, "Process": process, "Spec": spec},
+        )
+        return {
+            "ok": True,
+            "Management": management,
+            "Process": process,
+            "Spec": spec,
+            "message": f"사양 삭제 완료 ({management} / 공정 {process} / 사양 {spec})",
+        }
+
+    existing = (
+        db.query(ManagementSpec)
+        .filter(
+            ManagementSpec.Management == management,
+            ManagementSpec.Process == process,
+            ManagementSpec.Spec == spec,
+        )
+        .first()
+    )
+    if not existing:
+        raise HTTPException(
+            status_code=404,
+            detail=f"ManagementSpec_Delete : 삭제 에러 발생[Management={management}, Process={process}, Spec={spec}]",
+        )
+    db.delete(existing)
+    db.commit()
+    return {
+        "ok": True,
+        "Management": management,
+        "Process": process,
+        "Spec": spec,
+        "message": f"사양 삭제 완료 ({management} / 공정 {process} / 사양 {spec})",
+    }
 
 
 # ---------- SQLite 데모 시드 (실제 MESDB 기준정보 반영) ----------

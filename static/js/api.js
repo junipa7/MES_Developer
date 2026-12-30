@@ -27,6 +27,14 @@ const DELETE_PATH_KEY_MAP = [
 ];
 
 function _extractCompositeDeleteKeys(path) {
+  const mspecMatch = path.match(/^\/api\/management-specs\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)/);
+  if (mspecMatch) {
+    return [
+      `Management=${decodeURIComponent(mspecMatch[1])}`,
+      `Process=${decodeURIComponent(mspecMatch[2])}`,
+      `Spec=${decodeURIComponent(mspecMatch[3])}`,
+    ];
+  }
   const invMatch = path.match(/^\/api\/inventory\/([^/?#]+)\/([^/?#]+)\/([^/?#]+)/);
   if (invMatch) {
     return [
@@ -51,6 +59,7 @@ const QUERY_KEY_MAP = {
   management: "Management",
   process: "Process",
   factory: "Factory",
+  line: "Line",
   status: "Status",
   where_house: "WhereHouse",
   plan_id: "PlanID",
@@ -104,6 +113,9 @@ function _extractKeys(method, path, reqBody, resData) {
     if ("WhereHouse" in sampleRow && "Material" in sampleRow && "Status" in sampleRow) {
       const vals = reqBody.rows.map((r) => `${r.WhereHouse}/${r.Material}/${r.Status}`);
       parts.push(_formatKeyList("Inventory", vals));
+    } else if ("Management" in sampleRow && "Process" in sampleRow && "Spec" in sampleRow) {
+      const vals = reqBody.rows.map((r) => `${r.Management}/P${r.Process}/S${r.Spec}`);
+      parts.push(_formatKeyList("Spec", vals));
     } else if ("Management" in sampleRow && "Seq" in sampleRow) {
       const vals = reqBody.rows.map((r) => `${r.Management}#${r.Seq}`);
       parts.push(_formatKeyList("BOM", vals));
@@ -444,8 +456,14 @@ const api = {
     api.request("/api/input-plans", { method: "POST", body: JSON.stringify(body) }),
   createLots: (body) =>
     api.request("/api/lots/create", { method: "POST", body: JSON.stringify(body) }),
-  getLots: (status = "") =>
-    api.request(status ? `/api/lots?status=${encodeURIComponent(status)}` : "/api/lots"),
+  getLots: (status = "", factory = "", line = "") => {
+    const params = new URLSearchParams();
+    if (status) params.set("status", status);
+    if (factory) params.set("factory", factory);
+    if (line) params.set("line", line);
+    const qs = params.toString();
+    return api.request(`/api/lots${qs ? `?${qs}` : ""}`);
+  },
   runLotProcess: (body) =>
     api.request("/api/lots/run", { method: "POST", body: JSON.stringify(body) }),
   stopLot: (body) =>
@@ -453,6 +471,27 @@ const api = {
   releaseLot: (body) =>
     api.request("/api/lots/release", { method: "POST", body: JSON.stringify(body) }),
   getProcessResults: (limit = 50) => api.request(`/api/process-results?limit=${limit}`),
+  getSpecs: () => api.request("/api/specs"),
+  getManagementSpecs: (management, process, includeTemplate = false) => {
+    const qs = new URLSearchParams({ management });
+    if (process !== undefined && process !== null && process !== "") qs.set("process", String(process));
+    if (includeTemplate) qs.set("include_template", "true");
+    return api.request(`/api/management-specs?${qs.toString()}`);
+  },
+  saveManagementSpecsBulk: (rows) =>
+    api.request("/api/management-specs/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteManagementSpec: (management, process, spec) =>
+    api.request(
+      `/api/management-specs/${encodeURIComponent(management)}/${encodeURIComponent(process)}/${encodeURIComponent(spec)}`,
+      { method: "DELETE" }
+    ),
+  getSpecResults: (lot, seq) => {
+    const qs = new URLSearchParams({ lot });
+    if (seq !== undefined && seq !== null && seq !== "") qs.set("seq", String(seq));
+    return api.request(`/api/spec-results?${qs.toString()}`);
+  },
+  saveSpecResults: (body) =>
+    api.request("/api/spec-results", { method: "POST", body: JSON.stringify(body) }),
 
   // 설비
   getMachines: (factory = "", status = "") => {

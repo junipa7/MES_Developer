@@ -39,9 +39,11 @@ def create_lots(payload: LotCreateRequest, db: Session = Depends(get_db)):
 def list_lots(
     status: Optional[str] = Query(None),
     plan_id: Optional[int] = Query(None),
+    factory: Optional[int] = Query(None),
+    line: Optional[int] = Query(None),
     db: Session = Depends(get_db),
 ):
-    return mes_service.list_lots(db, status=status, plan_id=plan_id)
+    return mes_service.list_lots(db, status=status, plan_id=plan_id, factory=factory, line=line)
 
 
 @router.post("/lots/stop")

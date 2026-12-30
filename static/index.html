@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20261227-1" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20261230-4" />
 </head>
 
 <body>
@@ -34,6 +34,9 @@
           <div class="nav-sublist">
             <button class="nav-item nav-sub-item" data-view="managements">
               <span class="nav-dot"></span>관리번호 (Management)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="management-specs">
+              <span class="nav-dot"></span>기종별 사양입력 (Spec)
             </button>
             <button class="nav-item nav-sub-item" data-view="bom">
               <span class="nav-dot"></span>관리번호별 BOM (BOM)
@@ -269,7 +272,15 @@
         <!-- 3. LOT 추적 / 공정실적 -->
         <section id="view-lots" class="view">
           <div class="toolbar">
-            <div class="filter-group">
+            <div class="filter-group" style="flex-wrap: wrap;">
+              <label for="lot-factory-filter">공장</label>
+              <select id="lot-factory-filter">
+                <option value="">전체</option>
+              </select>
+              <label for="lot-line-filter">라인</label>
+              <select id="lot-line-filter">
+                <option value="">전체</option>
+              </select>
               <label for="lot-status-filter">LOT 상태</label>
               <select id="lot-status-filter">
                 <option value="">전체</option>
@@ -279,6 +290,7 @@
                 <option value="완료">완료</option>
                 <option value="LOTOUT">LOTOUT</option>
               </select>
+              <button type="button" id="btn-lot-search" class="btn btn-secondary">조회</button>
             </div>
           </div>
 
@@ -466,7 +478,64 @@
           </article>
         </section>
 
-        <!-- 5-3. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: BillOfMaterial Tree 구조) -->
+        <!-- 5-3. 기종별 사양입력 (dbo.ManagementSpec - 참조 이미지 UI) -->
+        <section id="view-management-specs" class="view">
+          <div class="toolbar" style="flex-wrap: wrap;">
+            <div class="filter-group">
+              <label for="mspec-mgmt-select" class="mspec-key-label">기종</label>
+              <select id="mspec-mgmt-select" class="mspec-key-select"></select>
+              <button type="button" id="btn-mspec-search" class="btn btn-secondary">조회</button>
+              <button type="button" id="btn-mspec-add" class="btn btn-primary">+ 추가</button>
+              <button type="button" id="btn-mspec-delete" class="btn btn-danger">삭제</button>
+              <button type="button" id="btn-mspec-save" class="btn btn-success">저장</button>
+              <button type="button" id="btn-mspec-link-mgmt" class="btn btn-secondary">기종연결</button>
+              <button type="button" id="btn-mspec-link-bom" class="btn btn-secondary">BOM연결</button>
+            </div>
+          </div>
+
+          <div class="bom-split-layout mspec-split-layout">
+            <!-- 좌측: 기종정보 (세로 Key-Value 표) -->
+            <article class="panel mspec-info-panel">
+              <div class="mspec-section-title">기종정보</div>
+              <div id="mspec-info-body">
+                <div class="empty-state">기종을 선택하고 [조회]를 누르세요.</div>
+              </div>
+            </article>
+
+            <!-- 우측: 사양값 지정 정보 (편집 그리드) -->
+            <article class="panel sheet-panel mspec-grid-panel">
+              <div class="mspec-section-title">
+                사양값 지정 정보 <span id="mspec-row-count" class="count-pill">0건</span>
+              </div>
+              <div class="table-wrap">
+                <table class="spreadsheet-table mspec-table" id="mspec-sheet-table">
+                  <thead>
+                    <tr>
+                      <th class="col-check"><input type="checkbox" id="mspec-check-all" title="전체 선택" /></th>
+                      <th class="col-num">#</th>
+                      <th style="min-width: 105px;">기종</th>
+                      <th style="width: 68px;">공정</th>
+                      <th style="min-width: 115px;">공정명</th>
+                      <th style="width: 62px;">사양</th>
+                      <th style="min-width: 120px;">사양명</th>
+                      <th style="width: 58px;">Type</th>
+                      <th style="min-width: 150px;">Combo</th>
+                      <th class="mspec-edit-th" style="min-width: 110px;">지정값</th>
+                      <th class="mspec-edit-th" style="width: 88px;">최소값</th>
+                      <th class="mspec-edit-th" style="width: 88px;">최대값</th>
+                      <th style="width: 105px;">수정일시</th>
+                      <th style="width: 90px;">수정자</th>
+                      <th style="width: 72px;">상태</th>
+                    </tr>
+                  </thead>
+                  <tbody id="mspec-sheet-tbody"></tbody>
+                </table>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <!-- 5-4. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: BillOfMaterial Tree 구조) -->
         <section id="view-bom" class="view">
           <div class="toolbar">
             <div class="filter-group">
@@ -869,18 +938,37 @@
 
   <!-- 공정실적 처리 모달 -->
   <div id="modal-lot-run" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
+    <div id="modal-lot-run-card" class="modal-card">
       <div class="modal-header">
         <h3>공정실적 처리 (Lot_Process_Run)</h3>
         <button class="modal-close" data-close="modal-lot-run">×</button>
       </div>
       <form id="lot-run-form" class="form-stack">
         <input id="lr-lot" type="hidden" />
+        <input id="lr-seq" type="hidden" />
         <input id="lr-routing-no" type="hidden" />
+        <input id="lr-process-type" type="hidden" />
         <div class="form-field">
           <label>LOT / 현재공정</label>
           <input id="lr-label" type="text" readonly />
         </div>
+
+        <!-- 검사공정 전용: 검사실적 먼저 입력 (dbo.SpecResult) -->
+        <div id="lr-spec-section" class="spec-entry-box hidden">
+          <div class="spec-entry-header">
+            <div>
+              <strong>1단계 · 검사실적 입력 (dbo.SpecResult)</strong>
+              <span id="lr-spec-summary-badge" class="badge spec-badge-pending">미입력</span>
+            </div>
+            <button type="button" id="btn-lr-save-spec" class="btn btn-success btn-xs">검사실적 저장</button>
+          </div>
+          <p id="lr-spec-hint" class="spec-entry-hint">
+            검사공정입니다. 검사실적을 먼저 입력·저장한 뒤 아래 [실적 처리]를 진행하세요. (NG 판정 시 재작업 공정 이동)
+          </p>
+          <div id="lr-spec-body" class="table-wrap"></div>
+        </div>
+
+        <div id="lr-step2-label" class="spec-step-title hidden">2단계 · 공정실적 및 불량 입력 (Lot_Process_Run)</div>
         <div class="form-row-2">
           <div class="form-field">
             <label for="lr-machine">설비코드 (설비사용공정 시)</label>
@@ -891,19 +979,27 @@
             <input id="lr-user" type="text" value="김정연" required />
           </div>
         </div>
-        <div class="form-row-2">
-          <div class="form-field">
-            <label for="lr-defect">불량코드 (선택)</label>
-            <select id="lr-defect"></select>
+        <div class="form-field">
+          <div class="spec-entry-header">
+            <label style="margin:0;">불량코드 입력 (기본 5행 · 모두 입력 시 자동 추가 · 수량 0은 저장 제외)</label>
+            <span id="lr-defect-total" class="badge badge-idle">불량 합계: 0</span>
           </div>
-          <div class="form-field">
-            <label for="lr-defect-qty">불량 수량</label>
-            <input id="lr-defect-qty" type="number" min="0" value="0" />
+          <div class="table-wrap">
+            <table class="spec-entry-table" id="lr-defect-table">
+              <thead>
+                <tr>
+                  <th style="width:42px;text-align:center;">#</th>
+                  <th>불량코드 (Defect)</th>
+                  <th style="width:120px;">불량 수량</th>
+                </tr>
+              </thead>
+              <tbody id="lr-defect-tbody"></tbody>
+            </table>
           </div>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn btn-secondary" data-close="modal-lot-run">취소</button>
-          <button type="submit" class="btn btn-primary">실적 처리</button>
+          <button type="submit" id="btn-lr-submit" class="btn btn-primary">실적 처리</button>
         </div>
       </form>
     </div>
@@ -977,9 +1073,9 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/js/logger.js?v=20261227-5"></script>
-  <script src="/static/js/api.js?v=20261227-5"></script>
-  <script src="/static/js/app.js?v=20261227-5"></script>
+  <script src="/static/js/logger.js?v=20261230-5"></script>
+  <script src="/static/js/api.js?v=20261230-5"></script>
+  <script src="/static/js/app.js?v=20261230-5"></script>
 </body>
 
 </html>
