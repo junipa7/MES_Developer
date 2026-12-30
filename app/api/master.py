@@ -781,6 +781,14 @@ def save_management_spec(payload: ManagementSpecSaveRequest, db: Session = Depen
 
 @router.post("/management-specs/bulk")
 def save_management_specs_bulk(payload: ManagementSpecBulkSaveRequest, db: Session = Depends(get_db)):
+    spec_codes = {row.Spec for row in payload.rows}
+    specs = {
+        spec.Spec: spec
+        for spec in db.query(Spec).filter(Spec.Spec.in_(spec_codes)).all()
+    } if spec_codes else {}
+    for row in payload.rows:
+        mes_service.validate_management_spec_value(specs.get(row.Spec), row.Value, row.Spec)
+
     saved = 0
     errors: list[dict] = []
     for idx, row in enumerate(payload.rows, start=1):

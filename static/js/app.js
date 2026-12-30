@@ -1799,7 +1799,7 @@ function renderMspecTable() {
   checkAllEl.checked = mspecRows.length > 0 && mspecRows.every((r) => r._checked);
 
   if (!mspecRows.length) {
-    tbody.innerHTML = `<tr><td colspan="15" class="empty-state">조회된 사양 데이터가 없습니다. [+ 추가]로 등록하세요.</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="14" class="empty-state">조회된 사양 데이터가 없습니다. [+ 추가]로 등록하세요.</td></tr>`;
     return;
   }
 
@@ -1816,9 +1816,10 @@ function renderMspecTable() {
           ? `<span class="row-state-badge row-state-dirty">수정됨</span>`
           : `<span class="row-state-badge row-state-saved">정상</span>`;
 
-      const isNumeric = row.SpecType === "숫자";
+      const specType = String(row.SpecType || "").trim();
+      const isNumeric = specType === "숫자" || specType === "2";
+      const isSelection = specType === "선택" || specType === "3";
       const comboStr = String(row.COMBO || "없음");
-      const hasCombo = !isNumeric && comboStr !== "없음" && comboStr.trim() !== "";
 
       const procOpts =
         `<option value="0" ${Number(row.Process) === 0 ? "selected" : ""}>선택</option>` +
@@ -1840,12 +1841,18 @@ function renderMspecTable() {
            <td class="sheet-cell-readonly">${escapeHtml(row.SpecName || "-")}</td>`;
 
       let valueInputHtml = "";
-      if (hasCombo) {
-        const opts = comboStr.split(",").map((s) => s.trim()).filter(Boolean);
+      if (isSelection) {
+        const opts = comboStr === "없음"
+          ? []
+          : comboStr.split(",").map((s) => s.trim()).filter(Boolean);
+        const value = String(row.Value ?? "").trim();
+        const selectedValue = value && value !== "선택" ? value : "";
+        const includesValue = opts.includes(selectedValue);
         valueInputHtml = `
           <select class="sheet-cell-select mspec-field" data-idx="${idx}" data-field="Value">
-            <option value="">선택</option>
-            ${opts.map((o) => `<option value="${escapeHtml(o)}" ${String(row.Value) === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
+            <option value="" ${!selectedValue ? "selected" : ""}>선택</option>
+            ${selectedValue && !includesValue ? `<option value="${escapeHtml(selectedValue)}" selected>${escapeHtml(selectedValue)}</option>` : ""}
+            ${opts.map((o) => `<option value="${escapeHtml(o)}" ${selectedValue === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
           </select>`;
       } else {
         valueInputHtml = `
@@ -1864,7 +1871,6 @@ function renderMspecTable() {
           ${processCell}
           ${specCell}
           <td class="sheet-cell-readonly" style="text-align:center;">${escapeHtml(row.SpecType || "-")}</td>
-          <td class="sheet-cell-readonly" style="font-size:11.5px;">${escapeHtml(comboStr)}</td>
           <td class="mspec-edit-cell">${valueInputHtml}</td>
           <td class="mspec-edit-cell">
             <input type="number" step="any" class="sheet-cell-input mono mspec-field" data-idx="${idx}" data-field="Min"
@@ -1954,6 +1960,17 @@ function addMspecRow() {
 }
 
 async function saveMspecSheet() {
+  const unselectedRow = mspecRows.find((r) => {
+    const type = String(r.SpecType || "").trim();
+    const isSelection = type === "선택" || type === "3";
+    const value = String(r.Value ?? "").trim();
+    return isSelection && (!value || value === "선택");
+  });
+  if (unselectedRow) {
+    toast(`사양 ${unselectedRow.Spec}(${unselectedRow.SpecName || ""})의 지정값을 선택하세요.`, "error");
+    return;
+  }
+
   const targets = mspecRows.filter((r) => r._isNew || r._dirty);
   if (!targets.length) {
     toast("저장할 변경 사항이 없습니다.", "info");

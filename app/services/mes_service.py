@@ -1639,6 +1639,16 @@ def list_material_moves(db: Session, limit: int = 50) -> list[dict]:
 
 
 # ---------- 기종별 사양입력(dbo.ManagementSpec) 관리 ----------
+def validate_management_spec_value(spec_row: Spec | None, value: str | None, spec_code: int) -> None:
+    spec_type = str(spec_row.Type if spec_row else "").strip()
+    selected_value = str(value or "").strip()
+    if spec_type in {"선택", "3"} and (not selected_value or selected_value == "선택"):
+        raise HTTPException(
+            status_code=400,
+            detail=f"사양 {spec_code}({spec_row.Name})의 지정값을 선택하세요.",
+        )
+
+
 def list_management_specs(
     db: Session,
     management: str,
@@ -1766,6 +1776,7 @@ def save_management_spec(db: Session, payload: ManagementSpecSaveRequest) -> dic
 
     proc_row = db.query(Process).filter(Process.Process == payload.Process).first()
     spec_row = db.query(Spec).filter(Spec.Spec == payload.Spec).first()
+    validate_management_spec_value(spec_row, val, payload.Spec)
 
     if _is_mssql():
         _exec_sp(
