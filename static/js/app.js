@@ -213,7 +213,7 @@ async function activateTab(tabId) {
   });
   const meta = VIEW_META[tab.viewName] || VIEW_META.dashboard;
   document.getElementById("page-title").textContent = tab.title;
-  document.getElementById("page-subtitle").textContent = meta.subtitle;
+  document.getElementById("page-subtitle").textContent = `(${meta.subtitle})`;
   renderTabBar();
   restoreTabFilters(tab);
   await refreshCurrentView(tab.filters);
@@ -237,7 +237,7 @@ async function closeTab(tabId) {
     highlightSidebar(null);
     document.querySelectorAll(".view").forEach((sec) => sec.classList.remove("active"));
     document.getElementById("page-title").textContent = "열린 탭 없음";
-    document.getElementById("page-subtitle").textContent = "좌측 메뉴를 선택하여 새 탭을 여세요";
+    document.getElementById("page-subtitle").textContent = "(좌측 메뉴를 선택하여 새 탭을 여세요)";
   }
 
   renderTabBar();
@@ -254,7 +254,7 @@ function closeAllTabs() {
   highlightSidebar(null);
   document.querySelectorAll(".view").forEach((sec) => sec.classList.remove("active"));
   document.getElementById("page-title").textContent = "열린 탭 없음";
-  document.getElementById("page-subtitle").textContent = "좌측 메뉴를 선택하여 새 탭을 여세요";
+  document.getElementById("page-subtitle").textContent = "(좌측 메뉴를 선택하여 새 탭을 여세요)";
   renderTabBar();
   if (typeof appLogger !== "undefined") {
     appLogger.info("TAB", "모든 탭을 닫았습니다.", { keys: `Tab=0/${MAX_TABS}` });
@@ -380,7 +380,7 @@ async function loadPlans() {
           <td>${badge(p.Status)}</td>
           <td>
             ${p.RemainQty > 0
-        ? `<button class="btn btn-primary btn-xs" onclick="openLotCreateModal(${p.PlanID}, '${escapeHtml(p.Management)}', ${p.RemainQty})">LOT 생성</button>`
+        ? `<button class="btn btn-primary btn-xs" onclick="openLotCreateModal(${p.PlanID}, '${escapeHtml(p.Management)}', ${p.RemainQty}, ${p.LotSize})">LOT 생성</button>`
         : "-"}
           </td>
         </tr>`).join("")
@@ -1410,6 +1410,8 @@ const inventorySheet = createSimpleSheet({
     };
   },
   renderCells: (row, idx) => {
+    const warehouseType = invWarehouseOptions.find((w) => w.WhereHouse === row.WhereHouse)?.Type || row.WhereHouseType || "";
+    const qtyReadOnly = warehouseType !== "원자재창고";
     const whOpts = invWarehouseOptions
       .map((w) => `<option value="${escapeHtml(w.WhereHouse)}" ${row.WhereHouse === w.WhereHouse ? "selected" : ""}>${escapeHtml(w.WhereHouse)} · ${escapeHtml(w.Name)}</option>`)
       .join("");
@@ -1425,14 +1427,14 @@ const inventorySheet = createSimpleSheet({
         <td><select class="sheet-cell-select" data-idx="${idx}" data-field="WhereHouse">${whOpts}</select></td>
         <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Material">${matOpts}</select></td>
         <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Status">${statusOpts}</select></td>
-        <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+        <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" ${qtyReadOnly ? "readonly" : ""} /></td>
         <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
     }
     return `
       <td class="sheet-cell-readonly mono">${escapeHtml(row.WhereHouse)} (${escapeHtml(row.WhereHouseName || "")})</td>
       <td class="sheet-cell-readonly mono">${escapeHtml(row.Material)} (${escapeHtml(row.MaterialName || "")})</td>
       <td class="sheet-cell-readonly">${escapeHtml(row.Status)}</td>
-      <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" /></td>
+      <td><input type="number" class="sheet-cell-input mono" data-idx="${idx}" data-field="Qty" value="${escapeHtml(row.Qty)}" ${qtyReadOnly ? "readonly" : ""} /></td>
       <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
   },
   validateAndBuild: (r) => {
@@ -2125,13 +2127,27 @@ async function openPlanModal() {
   openModal("modal-plan");
 }
 
-async function openLotCreateModal(planId, mgmt, remainQty) {
+async function openLotCreateModal(planId, mgmt, remainQty, lotSize) {
   const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
   document.getElementById("lc-plan-id").value = planId;
-  document.getElementById("lc-plan-label").value = `PlanID #${planId} · ${mgmt} (잔량 ${remainQty})`;
+  document.getElementById("lc-plan-label").value = `PlanID #${planId} · ${mgmt} (잔량 ${remainQty}, LOT당 ${lotSize})`;
+  document.getElementById("lc-max-qty").value = Math.min(100, Math.ceil(remainQty / lotSize));
   document.getElementById("lc-factory").innerHTML = factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)}</option>`).join("");
-  document.getElementById("lc-line").innerHTML = lines.map((l) => `<option value="${l.Line}">${escapeHtml(l.Name)}</option>`).join("");
+  await updateLotCreateLines(lines);
   openModal("modal-lot-create");
+}
+
+async function updateLotCreateLines(lines) {
+  const factorySelect = document.getElementById("lc-factory");
+  const lineSelect = document.getElementById("lc-line");
+  const factory = factorySelect.value;
+  const machines = await api.getMachines(factory);
+  const factoryLineIds = new Set(machines.map((machine) => String(machine.Line)));
+  const factoryLines = lines.filter((line) => factoryLineIds.has(String(line.Line)));
+  lineSelect.innerHTML = factoryLines.length
+    ? factoryLines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)}</option>`).join("")
+    : `<option value="" disabled selected>선택한 공장에 등록된 라인이 없습니다.</option>`;
+  lineSelect.disabled = factoryLines.length === 0;
 }
 
 async function openLotRunModal(lotId, routingNo, processCode, processName, work) {
@@ -2163,6 +2179,15 @@ function openMachineStopModal(machineCode, name) {
 
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
+  document.getElementById("lc-factory").addEventListener("change", async () => {
+    try {
+      const lines = await api.getLines();
+      await updateLotCreateLines(lines);
+    } catch (err) {
+      toast(`라인 목록 조회 실패: ${err.message}`, "error");
+    }
+  });
+
   document.querySelectorAll(".nav-group-toggle").forEach((toggle) => {
     toggle.addEventListener("click", () => {
       const group = toggle.closest(".nav-group");

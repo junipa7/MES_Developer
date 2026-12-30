@@ -125,8 +125,7 @@
     <div class="main-area">
       <header class="topbar">
         <div>
-          <h1 id="page-title">생산 대시보드</h1>
-          <p id="page-subtitle" class="subtitle">MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약</p>
+          <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약)</span></h1>
         </div>
         <div class="topbar-actions">
           <span id="clock" class="clock"></span>
@@ -760,7 +759,7 @@
       </main>
 
       <!-- 하단 실행 이력 / 에러 로그 표시창 -->
-      <section id="log-dock" class="log-dock" aria-label="실행 이력 및 에러 로그">
+      <section id="log-dock" class="log-dock collapsed" aria-label="실행 이력 및 에러 로그">
         <div id="log-resizer" class="log-resizer" title="위/아래로 드래그하여 높이 조절"></div>
         <div class="log-header">
           <div class="log-title-group">
@@ -781,7 +780,7 @@
             </label>
             <button type="button" id="btn-log-copy" class="btn-log">복사</button>
             <button type="button" id="btn-log-clear" class="btn-log">초기화</button>
-            <button type="button" id="btn-log-toggle" class="btn-log">접기 ▾</button>
+            <button type="button" id="btn-log-toggle" class="btn-log">펼치기 ▴</button>
           </div>
         </div>
         <div id="log-list" class="log-list">
@@ -853,7 +852,7 @@
         <div class="form-row-2">
           <div class="form-field">
             <label for="lc-max-qty">생성 LOT 개수 *</label>
-            <input id="lc-max-qty" type="number" min="1" max="50" value="1" required />
+            <input id="lc-max-qty" type="number" min="1" max="100" value="1" readonly required />
           </div>
           <div class="form-field">
             <label for="lc-user">작업자 *</label>

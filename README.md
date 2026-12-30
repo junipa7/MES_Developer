@@ -25,7 +25,7 @@
 .\.venv\Scripts\Activate.ps1                                                                                        
 python -c "import pyodbc; print(pyodbc.drivers())"
 ```
-## 실행 방법
+## 최초 실행 방법
 
 ```powershell
 python -m venv .venv
@@ -33,6 +33,14 @@ python -m venv .venv
 pip install -r requirements.txt
 Copy-Item .env.example .env
 # .env 에서 MSSQL_SERVER, MSSQL_USER, MSSQL_PASSWORD 등을 환경에 맞게 수정
+python run.py
+```
+## 두번째 이후 실행 방법
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
 python run.py
 ```
 
