@@ -1,6 +1,7 @@
 """MESDB 기준정보 및 자재/BOM 조회 API."""
 import csv
 import io
+from datetime import datetime
 from typing import Optional
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
@@ -31,17 +32,31 @@ from app.schemas.mes_schemas import (
     BomSaveRequest,
     DefectBulkSaveRequest,
     DefectSaveRequest,
+    EmployeeBulkSaveRequest,
+    EmployeeSaveRequest,
     FactoryBulkSaveRequest,
     FactorySaveRequest,
+    LineBulkSaveRequest,
+    LineSaveRequest,
     ManagementBulkSaveRequest,
     ManagementSaveRequest,
     ManagementSpecBulkSaveRequest,
     ManagementSpecSaveRequest,
+    MaterialBulkSaveRequest,
+    MaterialSaveRequest,
     MaterialInventoryBulkSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
     ProcessBulkSaveRequest,
     ProcessSaveRequest,
+    RoutingBulkSaveRequest,
+    RoutingProcessBulkSaveRequest,
+    RoutingProcessSaveRequest,
+    RoutingSaveRequest,
+    SpecBulkSaveRequest,
+    SpecSaveRequest,
+    WhereHouseBulkSaveRequest,
+    WhereHouseSaveRequest,
 )
 from app.services import mes_service
 
@@ -210,9 +225,74 @@ async def upload_factory_excel(
 @router.get("/lines")
 def list_lines(db: Session = Depends(get_db)):
     return [
-        {"Line": ln.Line, "Name": ln.Name}
+        {"Line": ln.Line, "Name": ln.Name,
+         "EventTime": ln.EventTime.isoformat() if ln.EventTime else None, "EventUser": ln.EventUser}
         for ln in db.query(Line).order_by(Line.Line.asc()).all()
     ]
+
+
+@router.post("/lines")
+def save_line(payload: LineSaveRequest, db: Session = Depends(get_db)):
+    return mes_service.save_line(db, payload)
+
+
+@router.post("/lines/bulk")
+def save_lines_bulk(payload: LineBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_line(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Line": row.Line, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Line": row.Line, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/lines/{line_code}")
+def delete_line(line_code: int, db: Session = Depends(get_db)):
+    return mes_service.delete_line(db, line_code=line_code)
+
+
+@router.get("/lines/excel-template")
+def download_line_template():
+    return _build_excel_template("Line", "line_template", ["Line", "Name", "EventUser"],
+                                 [1, "조립1라인", "SYSTEM"])
+
+
+_LINE_HEADER_MAP = {
+    "line": "Line", "라인": "Line", "라인코드": "Line",
+    "name": "Name", "이름": "Name", "라인명": "Name",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.post("/lines/excel-upload")
+async def upload_line_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _LINE_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = LineSaveRequest(
+                Line=int(float(_cell_str(row, "Line"))),
+                Name=_cell_str(row, "Name"),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_line(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved,
+            "failed": len(errors), "errors": errors}
 
 
 @router.get("/processes")
@@ -386,10 +466,64 @@ async def upload_process_excel(
 
 @router.get("/routings")
 def list_routings(db: Session = Depends(get_db)):
-    return [
-        {"Routing": r.Routing, "Name": r.Name}
-        for r in db.query(Routing).order_by(Routing.Routing.asc()).all()
-    ]
+    return mes_service.list_routings(db)
+
+
+@router.post("/routings/bulk")
+def save_routings_bulk(payload: RoutingBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_routing(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Routing": row.Routing, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Routing": row.Routing, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_ROUTING_HEADER_MAP = {
+    "routing": "Routing", "라우팅": "Routing", "라우팅코드": "Routing", "라우팅번호": "Routing",
+    "name": "Name", "라우팅명": "Name", "이름": "Name",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/routings/excel-template")
+def download_routing_template():
+    return _build_excel_template("Routing", "routing_template", ["Routing", "Name", "EventUser"], [200, "샘플 라우팅", "SYSTEM"])
+
+
+@router.post("/routings/excel-upload")
+async def upload_routing_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _ROUTING_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = RoutingSaveRequest(
+                Routing=int(float(_cell_str(row, "Routing"))),
+                Name=_cell_str(row, "Name"),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_routing(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/routings/{routing_code}")
+def delete_routing(routing_code: int, db: Session = Depends(get_db)):
+    return mes_service.delete_routing(db, routing_code=routing_code)
 
 
 @router.get("/routing-processes")
@@ -397,15 +531,17 @@ def list_routing_processes(
     routing: Optional[int] = Query(None),
     db: Session = Depends(get_db),
 ):
-    procs = {p.Process: p.Name for p in db.query(Process).all()}
-    q = db.query(RoutingProcess)
     if routing is not None:
-        q = q.filter(RoutingProcess.Routing == routing)
+        return mes_service.list_routing_processes(db, routing)
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+    routings = {r.Routing: r.Name for r in db.query(Routing).all()}
+    q = db.query(RoutingProcess)
     rows = q.order_by(RoutingProcess.Routing.asc(), RoutingProcess.RoutingNo.asc()).all()
     return [
         {
             "RoutingNo": r.RoutingNo,
             "Routing": r.Routing,
+            "RoutingName": routings.get(r.Routing, str(r.Routing)),
             "Process": r.Process,
             "ProcessName": procs.get(r.Process, str(r.Process)),
             "Work": r.Work,
@@ -413,9 +549,82 @@ def list_routing_processes(
             "NextNo": r.NextNo,
             "ReworkNo": r.ReworkNo,
             "PlanLeadTime": r.PlanLeadTime,
+            "EventTime": r.EventTime.isoformat() if r.EventTime else None,
+            "EventUser": r.EventUser,
         }
         for r in rows
     ]
+
+
+@router.post("/routing-processes/bulk")
+def save_routing_processes_bulk(payload: RoutingProcessBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_routing_process(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "RoutingNo": row.RoutingNo, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "RoutingNo": row.RoutingNo, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_ROUTING_PROCESS_HEADER_MAP = {
+    "routingno": "RoutingNo", "라우팅공정번호": "RoutingNo", "순번": "RoutingNo",
+    "process": "Process", "공정": "Process", "공정코드": "Process",
+    "work": "Work", "작업": "Work", "작업구분": "Work",
+    "prevno": "PrevNo", "이전라우팅공정번호": "PrevNo", "이전번호": "PrevNo",
+    "nextno": "NextNo", "다음라우팅공정번호": "NextNo", "다음번호": "NextNo",
+    "reworkno": "ReworkNo", "재작업라우팅공정번호": "ReworkNo", "재작업번호": "ReworkNo",
+    "planleadtime": "PlanLeadTime", "표준시간": "PlanLeadTime", "계획리드타임": "PlanLeadTime",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/routing-processes/excel-template")
+def download_routing_process_template():
+    headers = ["RoutingNo", "Process", "Work", "PrevNo", "NextNo", "ReworkNo", "PlanLeadTime", "EventUser"]
+    sample = [0, 10, "시작", 0, 0, 0, 0, "SYSTEM"]
+    return _build_excel_template("RoutingProcess", "routing_process_template", headers, sample)
+
+
+@router.post("/routing-processes/excel-upload")
+async def upload_routing_process_excel(
+    routing: int = Query(..., ge=1),
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _ROUTING_PROCESS_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = RoutingProcessSaveRequest(
+                RoutingNo=int(float(_cell_str(row, "RoutingNo", "0") or "0")),
+                Routing=routing,
+                Process=int(float(_cell_str(row, "Process"))),
+                Work=_cell_str(row, "Work"),
+                PrevNo=int(float(_cell_str(row, "PrevNo", "0") or "0")),
+                NextNo=int(float(_cell_str(row, "NextNo", "0") or "0")),
+                ReworkNo=int(float(_cell_str(row, "ReworkNo", "0") or "0")),
+                PlanLeadTime=int(float(_cell_str(row, "PlanLeadTime", "0") or "0")),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_routing_process(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/routing-processes/{routing_code}/{routing_no}")
+def delete_routing_process(routing_code: int, routing_no: int, db: Session = Depends(get_db)):
+    return mes_service.delete_routing_process(db, routing_no=routing_no, routing_code=routing_code)
 
 
 def _build_excel_template(sheet_name: str, filename_stem: str, headers: list[str], sample: list):
@@ -594,9 +803,98 @@ def delete_management(management_code: str, db: Session = Depends(get_db)):
 @router.get("/employees")
 def list_employees(db: Session = Depends(get_db)):
     return [
-        {"Employee": e.Employee, "Name": e.Name, "Process": e.Process, "Status": e.Status}
+        {"Employee": e.Employee, "Name": e.Name, "Process": e.Process, "Status": e.Status,
+         "EventTime": e.EventTime.isoformat() if e.EventTime else None, "EventUser": e.EventUser}
         for e in db.query(Employee).order_by(Employee.Employee.asc()).all()
     ]
+
+
+@router.post("/employees/bulk")
+def save_employees_bulk(payload: EmployeeBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            employee = db.query(Employee).filter(Employee.Employee == row.Employee).first()
+            if employee is None:
+                employee = Employee(Employee=row.Employee)
+                db.add(employee)
+            employee.Name = row.Name.strip()
+            employee.Process = row.Process
+            employee.Status = row.Status.strip()
+            employee.EventTime = datetime.now()
+            employee.EventUser = row.EventUser.strip() or "SYSTEM"
+            db.commit()
+            saved += 1
+        except Exception as exc:
+            db.rollback()
+            errors.append({"row": idx, "Employee": row.Employee, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.get("/employees/excel-template")
+def download_employee_template():
+    return _build_excel_template("Employee", "employee_template",
+                                 ["Employee", "Name", "Process", "Status", "EventUser"],
+                                 [5, "홍길동", 0, "정상", "SYSTEM"])
+
+
+_EMPLOYEE_HEADER_MAP = {
+    "employee": "Employee", "직원": "Employee", "직원코드": "Employee", "사원번호": "Employee",
+    "name": "Name", "이름": "Name", "직원명": "Name", "사원명": "Name",
+    "process": "Process", "공정": "Process", "공정코드": "Process",
+    "status": "Status", "상태": "Status",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.post("/employees/excel-upload")
+async def upload_employee_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _EMPLOYEE_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = EmployeeSaveRequest(
+                Employee=int(float(_cell_str(row, "Employee"))),
+                Name=_cell_str(row, "Name"),
+                Process=int(float(_cell_str(row, "Process", "0"))),
+                Status=_cell_str(row, "Status", "정상") or "정상",
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            employee = db.query(Employee).filter(Employee.Employee == payload.Employee).first()
+            if employee is None:
+                employee = Employee(Employee=payload.Employee)
+                db.add(employee)
+            employee.Name = payload.Name.strip()
+            employee.Process = payload.Process
+            employee.Status = payload.Status.strip()
+            employee.EventTime = datetime.now()
+            employee.EventUser = payload.EventUser.strip() or "SYSTEM"
+            db.commit()
+            saved += 1
+        except HTTPException as exc:
+            db.rollback()
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            db.rollback()
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved,
+            "failed": len(errors), "errors": errors}
+
+
+@router.delete("/employees/{employee_code}")
+def delete_employee(employee_code: int, db: Session = Depends(get_db)):
+    employee = db.query(Employee).filter(Employee.Employee == employee_code).first()
+    if employee is None:
+        raise HTTPException(status_code=404, detail=f"직원 코드가 존재하지 않습니다: {employee_code}")
+    db.delete(employee)
+    db.commit()
+    return {"ok": True, "message": f"직원 {employee_code}가 삭제되었습니다."}
 
 
 # ---------- 불량코드 (dbo.Defect) ----------
@@ -753,10 +1051,70 @@ def delete_alarm(alarm_code: str, db: Session = Depends(get_db)):
 
 @router.get("/specs")
 def list_specs(db: Session = Depends(get_db)):
-    return [
-        {"Spec": s.Spec, "Name": s.Name, "Type": s.Type, "COMBO": s.COMBO}
-        for s in db.query(Spec).order_by(Spec.Spec.asc()).all()
-    ]
+    return mes_service.list_specs(db)
+
+
+@router.post("/specs/bulk")
+def save_specs_bulk(payload: SpecBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_spec(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Spec": row.Spec, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Spec": row.Spec, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_SPEC_HEADER_MAP = {
+    "spec": "Spec", "사양": "Spec", "사양코드": "Spec", "사양번호": "Spec",
+    "name": "Name", "사양명": "Name", "이름": "Name",
+    "type": "Type", "형식": "Type", "유형": "Type", "타입": "Type",
+    "combo": "COMBO", "콤보": "COMBO", "선택값": "COMBO", "선택목록": "COMBO",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/specs/excel-template")
+def download_spec_template():
+    headers = ["Spec", "Name", "Type", "COMBO", "EventUser"]
+    sample = [5, "샘플 사양", "문자", "없음", "SYSTEM"]
+    return _build_excel_template("Spec", "spec_template", headers, sample)
+
+
+@router.post("/specs/excel-upload")
+async def upload_spec_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _SPEC_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = SpecSaveRequest(
+                Spec=int(float(_cell_str(row, "Spec"))),
+                Name=_cell_str(row, "Name"),
+                Type=_cell_str(row, "Type"),
+                COMBO=_cell_str(row, "COMBO", "없음") or "없음",
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_spec(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/specs/{spec_code}")
+def delete_spec(spec_code: int, db: Session = Depends(get_db)):
+    return mes_service.delete_spec(db, spec_code=spec_code)
 
 
 @router.get("/management-specs")
@@ -821,24 +1179,136 @@ def delete_management_spec(management: str, process: int, spec: int, db: Session
 
 @router.get("/warehouses")
 def list_warehouses(db: Session = Depends(get_db)):
-    return [
-        {
-            "WhereHouse": w.WhereHouse,
-            "Name": w.Name,
-            "Type": w.Type,
-            "Factory": w.Factory,
-            "Line": w.Line,
-        }
-        for w in db.query(WhereHouse).order_by(WhereHouse.WhereHouse.asc()).all()
-    ]
+    return mes_service.list_warehouses(db)
+
+
+@router.post("/warehouses/bulk")
+def save_warehouses_bulk(payload: WhereHouseBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_warehouse(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "WhereHouse": row.WhereHouse, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "WhereHouse": row.WhereHouse, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_WAREHOUSE_HEADER_MAP = {
+    "wherehouse": "WhereHouse", "warehouse": "WhereHouse", "창고": "WhereHouse", "창고코드": "WhereHouse",
+    "name": "Name", "창고명": "Name", "이름": "Name",
+    "type": "Type", "창고유형": "Type", "유형": "Type", "구분": "Type",
+    "factory": "Factory", "공장": "Factory", "공장코드": "Factory",
+    "line": "Line", "라인": "Line", "라인코드": "Line",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/warehouses/excel-template")
+def download_warehouse_template():
+    headers = ["WhereHouse", "Name", "Type", "Factory", "Line", "EventUser"]
+    sample = ["W99", "샘플 창고", "원자재창고", 0, 0, "SYSTEM"]
+    return _build_excel_template("WhereHouse", "warehouse_template", headers, sample)
+
+
+@router.post("/warehouses/excel-upload")
+async def upload_warehouse_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _WAREHOUSE_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = WhereHouseSaveRequest(
+                WhereHouse=_cell_str(row, "WhereHouse"),
+                Name=_cell_str(row, "Name"),
+                Type=_cell_str(row, "Type"),
+                Factory=int(float(_cell_str(row, "Factory", "0") or "0")),
+                Line=int(float(_cell_str(row, "Line", "0") or "0")),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_warehouse(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/warehouses/{warehouse_code}")
+def delete_warehouse(warehouse_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_warehouse(db, warehouse_code=warehouse_code)
 
 
 @router.get("/materials")
 def list_materials(db: Session = Depends(get_db)):
-    return [
-        {"Material": m.Material, "Name": m.Name, "Type": m.Type}
-        for m in db.query(Material).order_by(Material.Material.asc()).all()
-    ]
+    return mes_service.list_materials(db)
+
+
+@router.post("/materials/bulk")
+def save_materials_bulk(payload: MaterialBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_material(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Material": row.Material, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "Material": row.Material, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_MATERIAL_HEADER_MAP = {
+    "material": "Material", "자재": "Material", "자재코드": "Material", "자재번호": "Material",
+    "name": "Name", "자재명": "Name", "이름": "Name",
+    "type": "Type", "유형": "Type", "자재유형": "Type", "구분": "Type",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/materials/excel-template")
+def download_material_template():
+    return _build_excel_template("Material", "material_template", ["Material", "Name", "Type", "EventUser"], ["M1001", "샘플 자재", "원자재", "SYSTEM"])
+
+
+@router.post("/materials/excel-upload")
+async def upload_material_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _MATERIAL_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            payload = MaterialSaveRequest(
+                Material=_cell_str(row, "Material"),
+                Name=_cell_str(row, "Name"),
+                Type=_cell_str(row, "Type"),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_material(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/materials/{material_code}")
+def delete_material(material_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_material(db, material_code=material_code)
 
 
 # ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------

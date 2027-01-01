@@ -8,12 +8,19 @@ const VIEW_META = {
   lots: { title: "LOT 추적 · 공정실적", subtitle: "LOT 상태, 공정실적 처리(Lot_Process_Run), 중지/해제" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  warehouses: { title: "창고 관리 (dbo.WhereHouse)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   "material-move": { title: "자재이동 (dbo.MaterialMove)", subtitle: "이동전/이동후 창고 및 대상기종 선택 · BOM 자재 이동 (dbo.MaterialMove_Moving)" },
   bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
   "management-specs": { title: "기종별 사양입력 (dbo.ManagementSpec)", subtitle: "기종정보 및 사양값 지정 (SP: ManagementSpec_Select / Save / Delete)" },
+  specs: { title: "사양 기준정보 (dbo.Spec)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   factories: { title: "공장 관리 (dbo.Factory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  lines: { title: "라인 관리 (dbo.Line)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  routings: { title: "라우팅 관리 (dbo.Routing)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  "routing-processes": { title: "라우팅 공정 (dbo.RoutingProcess)", subtitle: "라우팅 선택 후 공정 순서 및 연결 정보를 편집" },
   processes: { title: "공정 관리 (dbo.Process)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Process_Select / Save / Delete)" },
   managements: { title: "관리번호 (dbo.Management)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Management_Select / Save / Delete)" },
+  employees: { title: "직원 관리 (dbo.Employee)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   defects: { title: "불량코드 (dbo.Defect)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Table: dbo.Defect)" },
   alarms: { title: "알람코드 (dbo.Alarm)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Alarm_Save / Alarm_Delete)" },
 };
@@ -25,12 +32,19 @@ const TAB_LABELS = {
   lots: "LOT 추적·실적",
   machines: "설비 모니터링",
   inventory: "창고별 자재재고",
+  materials: "자재 관리",
+  warehouses: "창고 관리",
   "material-move": "자재이동",
   bom: "관리번호별 BOM",
   "management-specs": "기종별 사양입력",
+  specs: "사양 기준정보",
   factories: "공장 관리",
+  lines: "라인 관리",
+  routings: "라우팅 관리",
+  "routing-processes": "라우팅 공정",
   processes: "공정 관리",
   managements: "관리번호",
+  employees: "직원 관리",
   defects: "불량코드",
   alarms: "알람코드",
 };
@@ -43,6 +57,7 @@ const TAB_FILTER_IDS = {
   bom: ["bom-mgmt-filter"],
   "management-specs": ["mspec-mgmt-select"],
   processes: ["proc-type-filter"],
+  "routing-processes": ["routing-process-filter"],
   managements: ["mgmt-code-filter"],
   defects: ["defect-proc-filter"],
 };
@@ -285,12 +300,19 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "lots") await loadLots();
     if (currentView === "machines") await loadMachines();
     if (currentView === "inventory") await loadInventorySheet();
+    if (currentView === "materials") await materialSheet.load();
+    if (currentView === "warehouses") await warehouseSheet.load();
     if (currentView === "material-move") await loadMaterialMoveView();
     if (currentView === "bom") await loadBomSheet(preferredFilters["bom-mgmt-filter"]);
     if (currentView === "management-specs") await loadManagementSpecView(preferredFilters["mspec-mgmt-select"]);
+    if (currentView === "specs") await specSheet.load();
     if (currentView === "factories") await loadFactorySheet();
+    if (currentView === "lines") await lineSheet.load();
+    if (currentView === "routings") await routingSheet.load();
+    if (currentView === "routing-processes") await routingProcessSheet.load(preferredFilters["routing-process-filter"]);
     if (currentView === "processes") await loadProcessSheet();
     if (currentView === "managements") await loadManagementSheet(preferredFilters["mgmt-code-filter"]);
+    if (currentView === "employees") await employeeSheet.load();
     if (currentView === "defects") await loadDefectSheet();
     if (currentView === "alarms") await loadAlarmSheet();
   } catch (err) {
@@ -444,6 +466,97 @@ async function renderErdDiagram() {
     diagram.innerHTML = '<div class="empty-state">Mermaid 관계도를 그리지 못했습니다: ' + escapeHtml(err.message) + '</div>';
   }
 }
+
+let routingProcessDiagramTimer = null;
+let routingProcessDiagramRevision = 0;
+function renderRoutingProcessDiagram(rows) {
+  const diagram = document.getElementById("routing-process-diagram");
+  if (!diagram) return;
+  const snapshot = rows.map((row) => ({ ...row }));
+  clearTimeout(routingProcessDiagramTimer);
+  routingProcessDiagramTimer = setTimeout(async () => {
+    const revision = ++routingProcessDiagramRevision;
+    if (!snapshot.length) {
+      diagram.innerHTML = '<div class="empty-state">선택한 라우팅에 표시할 공정이 없습니다.</div>';
+      return;
+    }
+    if (!window.mermaid) {
+      diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다.</div>';
+      return;
+    }
+    if (!mermaidReady) {
+      window.mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        theme: "base",
+        themeVariables: {
+          primaryColor: "#eff6ff",
+          primaryTextColor: "#0f172a",
+          primaryBorderColor: "#2563eb",
+          lineColor: "#64748b",
+          fontFamily: "Segoe UI, sans-serif",
+        },
+      });
+      mermaidReady = true;
+    }
+
+    const clean = (value) => String(value ?? "")
+      .replace(/[^0-9a-zA-Z가-힣ㄱ-ㅎㅏ-ㅣ ._-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const nodeId = (row, index) => Number(row.RoutingNo) > 0 ? `rp_${Number(row.RoutingNo)}` : `rp_new_${index + 1}`;
+    const byRoutingNo = new Map(snapshot
+      .filter((row) => Number(row.RoutingNo) > 0)
+      .map((row, index) => [Number(row.RoutingNo), nodeId(row, snapshot.indexOf(row))]));
+    const lines = ["flowchart LR", "classDef routeNode fill:#eff6ff,stroke:#2563eb,color:#0f172a,stroke-width:1.5px", "classDef routeEdge fill:#ecfdf5,stroke:#059669,color:#065f46"];
+    const edges = new Set();
+    const externalNodes = new Map();
+    snapshot.forEach((row, index) => {
+      const id = nodeId(row, index);
+      const processLabel = clean(row.ProcessName || `공정 ${row.Process}`);
+      const workLabel = clean(row.Work || "작업 미지정");
+      const routingNo = Number(row.RoutingNo) || 0;
+      lines.push(`${id}["${routingNo || "신규"} · ${processLabel} · ${workLabel}"]`);
+      lines.push(`class ${id} routeNode`);
+      if (Number(row.PrevNo) === 0) edges.add(`rp_start --> ${id}`);
+      const nextNo = Number(row.NextNo) || 0;
+      if (nextNo === 99999) {
+        edges.add(`${id} --> rp_done`);
+      } else if (nextNo > 0) {
+        const target = byRoutingNo.get(nextNo) || `rp_ref_${nextNo}`;
+        edges.add(`${id} --> ${target}`);
+        if (!byRoutingNo.has(nextNo)) externalNodes.set(target, `미등록 공정 ${nextNo}`);
+      } else {
+        edges.add(`${id} --> rp_done`);
+      }
+      const reworkNo = Number(row.ReworkNo) || 0;
+      if (reworkNo > 0) {
+        const target = byRoutingNo.get(reworkNo) || `rp_ref_${reworkNo}`;
+        edges.add(`${id} -. 재작업 .-> ${target}`);
+        if (!byRoutingNo.has(reworkNo)) externalNodes.set(target, `미등록 공정 ${reworkNo}`);
+      }
+    });
+    lines.push('rp_start(("시작"))', 'rp_done(("완료"))');
+    for (const [id, label] of externalNodes) lines.push(`${id}(["${clean(label)}"])`);
+    lines.push(...edges, "class rp_start,rp_done routeEdge");
+    try {
+      const result = await window.mermaid.render(`routing-process-flow-${revision}`, lines.join("\n"));
+      if (revision !== routingProcessDiagramRevision) return;
+      diagram.innerHTML = result.svg;
+      const svg = diagram.querySelector("svg");
+      if (svg) {
+        svg.removeAttribute("height");
+        svg.style.maxWidth = "none";
+        svg.style.height = "auto";
+      }
+    } catch (err) {
+      if (revision === routingProcessDiagramRevision) {
+        diagram.innerHTML = `<div class="empty-state">라우팅 흐름도를 그리지 못했습니다: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }, 100);
+}
+
 async function loadDashboard() {
   const data = await api.getDashboard();
   const kpi = data.kpi;
@@ -491,27 +604,86 @@ async function loadDashboard() {
       </div>`).join("");
   }
 
-  document.getElementById("dash-lot-tbody").innerHTML = data.recent_lots.length
-    ? data.recent_lots.map((l) => `
-        <tr>
-          <td class="mono">${escapeHtml(l.Lot)}</td>
-          <td class="mono">${escapeHtml(l.Management)}</td>
-          <td>${escapeHtml(l.CurrentProcess)}</td>
-          <td>${l.CurrentQty}</td>
-          <td>${badge(l.LotStatus)}</td>
-        </tr>`).join("")
-    : `<tr><td colspan="5" class="empty-state">LOT 데이터가 없습니다.</td></tr>`;
+  const dailyInputEl = document.getElementById("daily-input-chart");
+  const dailyInput = data.daily_input_stats || { dates: [], series: [] };
+  const dailyDates = dailyInput.dates || [];
+  const dailySeries = dailyInput.series || [];
+  const dailyTotals = dailyDates.map((_, dateIdx) =>
+    dailySeries.reduce((sum, series) => sum + (Number(series.data?.[dateIdx]) || 0), 0)
+  );
+  const dailyMax = Math.max(...dailyTotals, 1);
+  const chartColors = ["#2563eb", "#0f766e", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#4f46e5", "#65a30d", "#c026d3", "#475569"];
+  if (!dailyDates.length || !dailySeries.length) {
+    dailyInputEl.innerHTML = `<div class="empty-state">최근 14일간 투입 데이터가 없습니다.</div>`;
+  } else {
+    dailyInputEl.innerHTML = `
+      <div class="daily-input-legend">
+        ${dailySeries.map((series, seriesIdx) => `
+          <span class="daily-input-legend-item" title="${escapeHtml(series.management)}">
+            <i style="background:${chartColors[seriesIdx % chartColors.length]}"></i>
+            ${escapeHtml(series.name)} <span class="mono">(${escapeHtml(series.management)})</span>
+          </span>`).join("")}
+      </div>
+      <div class="daily-input-rows">
+        ${dailyDates.map((day, dateIdx) => {
+          const total = dailyTotals[dateIdx];
+          const segments = dailySeries.map((series, seriesIdx) => {
+            const qty = Number(series.data?.[dateIdx]) || 0;
+            if (!qty) return "";
+            const width = (qty / dailyMax) * 100;
+            const label = `${series.name} (${series.management}): ${qty.toLocaleString()} EA`;
+            return `<div class="daily-input-segment" title="${escapeHtml(day)} · ${escapeHtml(label)}" style="width:${width}%;background:${chartColors[seriesIdx % chartColors.length]}">${width >= 9 ? `<span>${qty.toLocaleString()}</span>` : ""}</div>`;
+          }).join("");
+          return `
+            <div class="daily-input-row">
+              <span class="daily-input-date mono">${escapeHtml(day.slice(5).replace("-", "/"))}</span>
+              <div class="daily-input-track">${segments}</div>
+              <strong class="daily-input-total">${total.toLocaleString()} EA</strong>
+            </div>`;
+        }).join("")}
+      </div>`;
+  }
 
-  document.getElementById("dash-result-tbody").innerHTML = data.recent_results.length
-    ? data.recent_results.map((r) => `
-        <tr>
-          <td class="mono">${fmtTime(r.FinishTime)}</td>
-          <td class="mono">${escapeHtml(r.Lot)}</td>
-          <td>${escapeHtml(r.ProcessName)} (${escapeHtml(r.Work)})</td>
-          <td class="mono">${escapeHtml(r.Machine)}</td>
-          <td>${r.ResultQty} / <span style="color:var(--danger)">${r.DefectQty}</span></td>
-        </tr>`).join("")
-    : `<tr><td colspan="5" class="empty-state">공정실적이 없습니다.</td></tr>`;
+  const dailyProcessEl = document.getElementById("daily-process-chart");
+  const dailyProcess = data.daily_process_stats || { dates: [], series: [] };
+  const processDates = dailyProcess.dates || [];
+  const processSeries = dailyProcess.series || [];
+  const processTotals = processDates.map((_, dateIdx) =>
+    processSeries.reduce((sum, series) => sum + (Number(series.data?.[dateIdx]) || 0), 0)
+  );
+  const processMax = Math.max(...processTotals, 1);
+  if (!processDates.length || !processSeries.length) {
+    dailyProcessEl.innerHTML = `<div class="empty-state">최근 14일간 공정실적 데이터가 없습니다.</div>`;
+  } else {
+    dailyProcessEl.innerHTML = `
+      <div class="daily-input-legend">
+        ${processSeries.map((series, seriesIdx) => `
+          <span class="daily-input-legend-item" title="공정 ${escapeHtml(series.process)}">
+            <i style="background:${chartColors[seriesIdx % chartColors.length]}"></i>
+            ${escapeHtml(series.name)} <span class="mono">(${escapeHtml(series.process)})</span>
+          </span>`).join("")}
+      </div>
+      <div class="daily-input-rows">
+        ${processDates.map((day, dateIdx) => {
+          const total = processTotals[dateIdx];
+          const segments = processSeries.map((series, seriesIdx) => {
+            const qty = Number(series.data?.[dateIdx]) || 0;
+            if (!qty) return "";
+            const goodQty = Number(series.good?.[dateIdx]) || 0;
+            const defectQty = Number(series.defect?.[dateIdx]) || 0;
+            const width = (qty / processMax) * 100;
+            const label = `${series.name} (${series.process}): ${qty.toLocaleString()} EA, 양품 ${goodQty.toLocaleString()} / 불량 ${defectQty.toLocaleString()}`;
+            return `<div class="daily-input-segment" title="${escapeHtml(day)} · ${escapeHtml(label)}" style="width:${width}%;background:${chartColors[seriesIdx % chartColors.length]}">${width >= 9 ? `<span>${qty.toLocaleString()}</span>` : ""}</div>`;
+          }).join("");
+          return `
+            <div class="daily-input-row">
+              <span class="daily-input-date mono">${escapeHtml(day.slice(5).replace("-", "/"))}</span>
+              <div class="daily-input-track">${segments}</div>
+              <strong class="daily-input-total">${total.toLocaleString()} EA</strong>
+            </div>`;
+        }).join("")}
+      </div>`;
+  }
 }
 
 /* ---------- 2. 투입계획 ---------- */
@@ -1121,6 +1293,7 @@ function createSimpleSheet(cfg) {
 
     if (!rows.length) {
       tbody.innerHTML = `<tr><td colspan="${cfg.colSpan}" class="empty-state">${escapeHtml(cfg.emptyText)}</td></tr>`;
+      if (cfg.afterRender) cfg.afterRender(rows);
       return;
     }
 
@@ -1148,6 +1321,7 @@ function createSimpleSheet(cfg) {
           </tr>`;
       })
       .join("");
+    if (cfg.afterRender) cfg.afterRender(rows);
   }
 
   async function load(arg) {
@@ -1300,6 +1474,7 @@ function createSimpleSheet(cfg) {
       const field = e.target.dataset.field;
       if (!Number.isNaN(idx) && field && rows[idx]) {
         rows[idx][field] = cfg.parseField ? cfg.parseField(field, e.target.value) : e.target.value;
+        if (cfg.afterChange) cfg.afterChange(rows);
         if (!rows[idx]._isNew && !rows[idx]._dirty) {
           rows[idx]._dirty = true;
           const tr = e.target.closest("tr");
@@ -1421,6 +1596,303 @@ const managementSheet = createSimpleSheet({
   saveBulk: (payloadRows) => api.saveManagementsBulk(payloadRows),
   deleteRow: (row) => api.deleteManagement(row.Management),
   uploadExcel: (file) => api.uploadManagementExcel(file, "SYSTEM"),
+});
+
+const employeeSheet = createSimpleSheet({
+  label: "dbo.Employee",
+  tbodyId: "employee-sheet-tbody",
+  countId: "employee-row-count",
+  checkAllId: "employee-check-all",
+  searchBtnId: "btn-employee-search",
+  addBtnId: "btn-employee-add",
+  saveBtnId: "btn-employee-save",
+  deleteBtnId: "btn-employee-delete",
+  uploadBtnId: "btn-employee-upload",
+  excelInputId: "employee-excel-input",
+  colSpan: 9,
+  emptyText: "조회된 직원 데이터가 없습니다.",
+  focusSelector: '[data-field="Name"]',
+  fetchRows: () => api.getEmployees(),
+  parseField: (field, val) => (field === "Employee" || field === "Process" ? Number(val) : val),
+  makeNewRow: (rows) => ({
+    Employee: rows.reduce((max, row) => Math.max(max, Number(row.Employee) || 0), 0) + 1,
+    Name: "",
+    Process: 0,
+    Status: "정상",
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => {
+    const cell = (field, value, attrs = "") =>
+      `<td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="${field}" value="${escapeHtml(value ?? "")}" ${attrs} /></td>`;
+    return `
+      <td><input type="number" min="0" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Employee" value="${escapeHtml(row.Employee)}" ${row._isNew ? "" : "readonly"} /></td>
+      ${cell("Name", row.Name, 'placeholder="직원명"')}
+      <td><input type="number" min="0" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Process" value="${escapeHtml(row.Process)}" /></td>
+      ${cell("Status", row.Status, 'placeholder="정상"')}
+      ${cell("EventUser", row.EventUser || "SYSTEM")}`;
+  },
+  validateAndBuild: (row) => {
+    const employee = Number(row.Employee);
+    const process = Number(row.Process);
+    const name = String(row.Name || "").trim();
+    const status = String(row.Status || "").trim();
+    if (!Number.isInteger(employee) || employee < 0 || employee > 32767) return { error: "직원코드(Employee)는 0~32767 숫자로 입력하세요." };
+    if (!name) return { error: "이름(Name)을 입력하세요." };
+    if (!Number.isInteger(process) || process < 0 || process > 32767) return { error: "공정(Process)은 0~32767 숫자로 입력하세요." };
+    if (!status) return { error: "상태(Status)를 입력하세요." };
+    return { payload: {
+      Employee: employee,
+      Name: name,
+      Process: process,
+      Status: status,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveEmployeesBulk(rows),
+  deleteRow: (row) => api.deleteEmployee(row.Employee),
+  uploadExcel: (file) => api.uploadEmployeeExcel(file, "SYSTEM"),
+});
+
+const lineSheet = createSimpleSheet({
+  label: "dbo.Line",
+  tbodyId: "line-sheet-tbody",
+  countId: "line-row-count",
+  checkAllId: "line-check-all",
+  searchBtnId: "btn-line-search",
+  addBtnId: "btn-line-add",
+  saveBtnId: "btn-line-save",
+  deleteBtnId: "btn-line-delete",
+  uploadBtnId: "btn-line-upload",
+  excelInputId: "line-excel-input",
+  colSpan: 7,
+  emptyText: "조회된 라인 데이터가 없습니다.",
+  focusSelector: '[data-field="Name"]',
+  fetchRows: () => api.getLines(),
+  parseField: (field, value) => field === "Line" ? Number(value) : value,
+  makeNewRow: (rows) => ({
+    Line: rows.reduce((max, row) => Math.max(max, Number(row.Line) || 0), 0) + 1,
+    Name: "",
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => `
+    <td><input type="number" min="1" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Line" value="${escapeHtml(row.Line)}" ${row._isNew ? "" : "readonly"} /></td>
+    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="라인명" /></td>
+    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`,
+  validateAndBuild: (row) => {
+    const line = Number(row.Line);
+    const name = String(row.Name || "").trim();
+    if (!Number.isInteger(line) || line < 1 || line > 32767) return { error: "라인코드(Line)는 1~32767 숫자로 입력하세요." };
+    if (!name) return { error: "라인명(Name)을 입력하세요." };
+    return { payload: { Line: line, Name: name, EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM" } };
+  },
+  saveBulk: (rows) => api.saveLinesBulk(rows),
+  deleteRow: (row) => api.deleteLine(row.Line),
+  uploadExcel: (file) => api.uploadLineExcel(file, "SYSTEM"),
+});
+
+const routingSheet = createSimpleSheet({
+  label: "dbo.Routing",
+  tbodyId: "routing-sheet-tbody",
+  countId: "routing-row-count",
+  checkAllId: "routing-check-all",
+  searchBtnId: "btn-routing-search",
+  addBtnId: "btn-routing-add",
+  saveBtnId: "btn-routing-save",
+  deleteBtnId: "btn-routing-delete",
+  uploadBtnId: "btn-routing-upload",
+  excelInputId: "routing-excel-input",
+  colSpan: 7,
+  emptyText: "조회된 라우팅 데이터가 없습니다.",
+  focusSelector: '[data-field="Routing"]',
+  fetchRows: () => api.getRoutings(),
+  parseField: (field, value) => field === "Routing" ? Number(value) : value,
+  makeNewRow: (rows) => ({
+    Routing: rows.reduce((max, row) => Math.max(max, Number(row.Routing) || 0), 0) + 1,
+    Name: "",
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => `
+    <td><input type="number" min="1" max="2147483647" class="sheet-cell-input mono" data-idx="${idx}" data-field="Routing" value="${escapeHtml(row.Routing)}" ${row._isNew ? "" : "readonly"} /></td>
+    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="라우팅명" /></td>
+    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`,
+  validateAndBuild: (row) => {
+    const routing = Number(row.Routing);
+    const name = String(row.Name || "").trim();
+    if (!Number.isInteger(routing) || routing < 1 || routing > 2147483647) return { error: "라우팅번호(Routing)는 1~2147483647 숫자로 입력하세요." };
+    if (!name) return { error: "라우팅명(Name)을 입력하세요." };
+    return { payload: {
+      Routing: routing,
+      Name: name,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveRoutingsBulk(rows),
+  deleteRow: (row) => api.deleteRouting(row.Routing),
+  uploadExcel: (file) => api.uploadRoutingExcel(file, "SYSTEM"),
+});
+
+let routingProcessRoutingOptions = [];
+let routingProcessOptions = [];
+const routingProcessSheet = createSimpleSheet({
+  label: "dbo.RoutingProcess",
+  tbodyId: "routing-process-sheet-tbody",
+  countId: "routing-process-row-count",
+  checkAllId: "routing-process-check-all",
+  filterId: "routing-process-filter",
+  searchBtnId: "btn-routing-process-search",
+  addBtnId: "btn-routing-process-add",
+  saveBtnId: "btn-routing-process-save",
+  deleteBtnId: "btn-routing-process-delete",
+  uploadBtnId: "btn-routing-process-upload",
+  excelInputId: "routing-process-excel-input",
+  colSpan: 14,
+  emptyText: "선택한 라우팅의 공정 데이터가 없습니다.",
+  focusSelector: '[data-field="Process"]',
+  beforeLoad: async (preferredRouting) => {
+    const [routings, processes] = await Promise.all([
+      api.getRoutings(),
+      api.getProcesses("전체"),
+    ]);
+    routingProcessRoutingOptions = routings;
+    routingProcessOptions = processes;
+    const select = document.getElementById("routing-process-filter");
+    const requested = typeof preferredRouting === "string" || typeof preferredRouting === "number"
+      ? String(preferredRouting)
+      : "";
+    const current = requested || String(select.value || "");
+    select.innerHTML = routings
+      .map((r) => `<option value="${escapeHtml(r.Routing)}">${escapeHtml(r.Routing)} · ${escapeHtml(r.Name)}</option>`)
+      .join("");
+    select.value = routings.some((r) => String(r.Routing) === current)
+      ? current
+      : String(routings[0]?.Routing ?? "");
+  },
+  fetchRows: () => {
+    const selected = document.getElementById("routing-process-filter").value;
+    return selected ? api.getRoutingProcesses(selected) : Promise.resolve([]);
+  },
+  parseField: (field, value) => ["RoutingNo", "Routing", "Process", "PrevNo", "NextNo", "ReworkNo", "PlanLeadTime"].includes(field) ? Number(value) : value,
+  makeNewRow: () => ({
+    RoutingNo: 0,
+    Routing: Number(document.getElementById("routing-process-filter").value) || 0,
+    RoutingName: routingProcessRoutingOptions.find((r) => String(r.Routing) === document.getElementById("routing-process-filter").value)?.Name || "",
+    Process: routingProcessOptions[0]?.Process ?? 0,
+    ProcessName: routingProcessOptions[0]?.Name || "",
+    Work: "",
+    PrevNo: 0,
+    NextNo: 0,
+    ReworkNo: 0,
+    PlanLeadTime: 0,
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => {
+    const process = routingProcessOptions.find((option) => Number(option.Process) === Number(row.Process));
+    const processOptionsHtml = routingProcessOptions
+      .map((option) => `<option value="${escapeHtml(option.Process)}" ${Number(option.Process) === Number(row.Process) ? "selected" : ""}>${escapeHtml(option.Process)} · ${escapeHtml(option.Name)}</option>`)
+      .join("");
+    const numberCell = (field, value) => `<td><input type="number" min="0" class="sheet-cell-input mono" data-idx="${idx}" data-field="${field}" value="${escapeHtml(value ?? 0)}" /></td>`;
+    return `
+      <td><input type="number" min="0" max="2147483647" class="sheet-cell-input mono" data-idx="${idx}" data-field="RoutingNo" value="${escapeHtml(row.RoutingNo ?? 0)}" ${row._isNew ? "" : "readonly"} /></td>
+      <td class="sheet-cell-readonly mono">${escapeHtml(row.Routing)} · ${escapeHtml(row.RoutingName || "")}</td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Process">${processOptionsHtml}</select></td>
+      <td class="sheet-cell-readonly">${escapeHtml(process?.Name || row.ProcessName || "")}</td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Work" value="${escapeHtml(row.Work || "")}" placeholder="작업구분" /></td>
+      ${numberCell("PrevNo", row.PrevNo)}
+      ${numberCell("NextNo", row.NextNo)}
+      ${numberCell("ReworkNo", row.ReworkNo)}
+      ${numberCell("PlanLeadTime", row.PlanLeadTime)}
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
+  validateAndBuild: (row) => {
+    const routing = Number(row.Routing);
+    const routingNo = Number(row.RoutingNo) || 0;
+    const process = Number(row.Process);
+    const work = String(row.Work || "").trim();
+    const prevNo = Number(row.PrevNo);
+    const nextNo = Number(row.NextNo);
+    const reworkNo = Number(row.ReworkNo);
+    const planLeadTime = Number(row.PlanLeadTime);
+    if (!Number.isInteger(routing) || routing < 1) return { error: "라우팅을 먼저 선택하세요." };
+    if (!Number.isInteger(process) || process < 0) return { error: "공정을 선택하세요." };
+    if (!work) return { error: "작업(Work)을 입력하세요." };
+    if (![prevNo, nextNo, reworkNo, planLeadTime].every((value) => Number.isInteger(value) && value >= 0)) return { error: "이전/다음/재작업 번호와 계획시간은 0 이상의 정수여야 합니다." };
+    return { payload: {
+      RoutingNo: routingNo,
+      Routing: routing,
+      Process: process,
+      Work: work,
+      PrevNo: prevNo,
+      NextNo: nextNo,
+      ReworkNo: reworkNo,
+      PlanLeadTime: planLeadTime,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveRoutingProcessesBulk(rows),
+  deleteRow: (row) => api.deleteRoutingProcess(row.Routing, row.RoutingNo),
+  uploadExcel: (file) => api.uploadRoutingProcessExcel(document.getElementById("routing-process-filter").value, file, "SYSTEM"),
+  afterRender: (rows) => renderRoutingProcessDiagram(rows),
+  afterChange: (rows) => renderRoutingProcessDiagram(rows),
+});
+
+const specSheet = createSimpleSheet({
+  label: "dbo.Spec",
+  tbodyId: "spec-sheet-tbody",
+  countId: "spec-row-count",
+  checkAllId: "spec-check-all",
+  searchBtnId: "btn-spec-search",
+  addBtnId: "btn-spec-add",
+  saveBtnId: "btn-spec-save",
+  deleteBtnId: "btn-spec-delete",
+  uploadBtnId: "btn-spec-upload",
+  excelInputId: "spec-excel-input",
+  colSpan: 9,
+  emptyText: "조회된 사양 데이터가 없습니다.",
+  focusSelector: '[data-field="Spec"]',
+  fetchRows: () => api.getSpecs(),
+  parseField: (field, value) => field === "Spec" ? Number(value) : value,
+  makeNewRow: (rows) => ({
+    Spec: rows.reduce((max, row) => Math.max(max, Number(row.Spec) || 0), 0) + 1,
+    Name: "",
+    Type: "문자",
+    COMBO: "없음",
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => {
+    const typeOptions = ["문자", "숫자", "선택", "1", "2", "3"];
+    if (row.Type && !typeOptions.includes(row.Type)) typeOptions.push(row.Type);
+    return `
+      <td><input type="number" min="1" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Spec" value="${escapeHtml(row.Spec)}" ${row._isNew ? "" : "readonly"} /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="사양명" /></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Type">${typeOptions.map((type) => `<option value="${escapeHtml(type)}" ${row.Type === type ? "selected" : ""}>${escapeHtml(type)}</option>`).join("")}</select></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="COMBO" value="${escapeHtml(row.COMBO || "없음")}" placeholder="없음 또는 값1,값2" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
+  validateAndBuild: (row) => {
+    const spec = Number(row.Spec);
+    const name = String(row.Name || "").trim();
+    const type = String(row.Type || "").trim();
+    const combo = String(row.COMBO || "없음").trim() || "없음";
+    if (!Number.isInteger(spec) || spec < 1 || spec > 32767) return { error: "사양코드(Spec)는 1~32767 숫자로 입력하세요." };
+    if (!name) return { error: "사양명(Name)을 입력하세요." };
+    if (!type) return { error: "형식(Type)을 선택하세요." };
+    if (["선택", "3"].includes(type) && combo === "없음") return { error: "형식이 선택인 경우 COMBO 선택값을 입력하세요." };
+    return { payload: {
+      Spec: spec,
+      Name: name,
+      Type: type,
+      COMBO: combo,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveSpecsBulk(rows),
+  deleteRow: (row) => api.deleteSpec(row.Spec),
+  uploadExcel: (file) => api.uploadSpecExcel(file, "SYSTEM"),
 });
 
 async function loadManagementSheet(preferredMgmt) {
@@ -1657,6 +2129,129 @@ const inventorySheet = createSimpleSheet({
   saveBulk: (payloadRows) => api.saveInventoryBulk(payloadRows),
   deleteRow: (row) => api.deleteInventory(row.WhereHouse, row.Material, row.Status),
   uploadExcel: (file) => api.uploadInventoryExcel(file, "SYSTEM"),
+});
+
+const materialSheet = createSimpleSheet({
+  label: "dbo.Material",
+  tbodyId: "material-sheet-tbody",
+  countId: "material-row-count",
+  checkAllId: "material-check-all",
+  searchBtnId: "btn-material-search",
+  addBtnId: "btn-material-add",
+  saveBtnId: "btn-material-save",
+  deleteBtnId: "btn-material-delete",
+  uploadBtnId: "btn-material-upload",
+  excelInputId: "material-excel-input",
+  colSpan: 8,
+  emptyText: "조회된 자재 데이터가 없습니다.",
+  focusSelector: '[data-field="Material"]',
+  fetchRows: () => api.getMaterials(),
+  makeNewRow: () => ({
+    Material: "",
+    Name: "",
+    Type: "",
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => {
+    const cell = (field, value, placeholder, readonly = false) =>
+      `<td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="${field}" value="${escapeHtml(value ?? "")}" placeholder="${placeholder}" ${readonly ? "readonly" : ""} /></td>`;
+    return `${cell("Material", row.Material, "자재코드", !row._isNew)}${cell("Name", row.Name, "자재명")}${cell("Type", row.Type, "자재유형")}${cell("EventUser", row.EventUser || "SYSTEM", "작업자")}`;
+  },
+  validateAndBuild: (row) => {
+    const material = String(row.Material || "").trim();
+    const name = String(row.Name || "").trim();
+    const type = String(row.Type || "").trim();
+    if (!material) return { error: "자재코드(Material)를 입력하세요." };
+    if (!name) return { error: "자재명(Name)을 입력하세요." };
+    if (!type) return { error: "자재유형(Type)을 입력하세요." };
+    return { payload: {
+      Material: material,
+      Name: name,
+      Type: type,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveMaterialsBulk(rows),
+  deleteRow: (row) => api.deleteMaterial(row.Material),
+  uploadExcel: (file) => api.uploadMaterialExcel(file, "SYSTEM"),
+});
+
+let warehouseFactoryOptions = [];
+let warehouseLineOptions = [];
+const warehouseSheet = createSimpleSheet({
+  label: "dbo.WhereHouse",
+  tbodyId: "warehouse-sheet-tbody",
+  countId: "warehouse-row-count",
+  checkAllId: "warehouse-check-all",
+  searchBtnId: "btn-warehouse-search",
+  addBtnId: "btn-warehouse-add",
+  saveBtnId: "btn-warehouse-save",
+  deleteBtnId: "btn-warehouse-delete",
+  uploadBtnId: "btn-warehouse-upload",
+  excelInputId: "warehouse-excel-input",
+  colSpan: 10,
+  emptyText: "조회된 창고 데이터가 없습니다.",
+  focusSelector: '[data-field="WhereHouse"]',
+  beforeLoad: async () => {
+    const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
+    warehouseFactoryOptions = factories;
+    warehouseLineOptions = lines;
+  },
+  fetchRows: () => api.getWarehouses(),
+  parseField: (field, value) => ["Factory", "Line"].includes(field) ? Number(value) : value,
+  makeNewRow: () => ({
+    WhereHouse: "",
+    Name: "",
+    Type: "원자재창고",
+    Factory: 0,
+    Line: 0,
+    EventUser: "SYSTEM",
+    EventTime: null,
+  }),
+  renderCells: (row, idx) => {
+    const factoryKnown = warehouseFactoryOptions.some((factory) => Number(factory.Factory) === Number(row.Factory));
+    const lineKnown = warehouseLineOptions.some((line) => Number(line.Line) === Number(row.Line));
+    const factoryOptions = [
+      ...(Number(row.Factory) !== 0 && !factoryKnown ? [`<option value="${escapeHtml(row.Factory)}" selected>${escapeHtml(row.Factory)} · 미등록</option>`] : []),
+      `<option value="0" ${Number(row.Factory) === 0 ? "selected" : ""}>0 · 연결 없음</option>`,
+      ...warehouseFactoryOptions.map((factory) => `<option value="${escapeHtml(factory.Factory)}" ${Number(row.Factory) === Number(factory.Factory) ? "selected" : ""}>${escapeHtml(factory.Factory)} · ${escapeHtml(factory.Name)}</option>`),
+    ].join("");
+    const lineOptions = [
+      ...(Number(row.Line) !== 0 && !lineKnown ? [`<option value="${escapeHtml(row.Line)}" selected>${escapeHtml(row.Line)} · 미등록</option>`] : []),
+      `<option value="0" ${Number(row.Line) === 0 ? "selected" : ""}>0 · 연결 없음</option>`,
+      ...warehouseLineOptions.map((line) => `<option value="${escapeHtml(line.Line)}" ${Number(row.Line) === Number(line.Line) ? "selected" : ""}>${escapeHtml(line.Line)} · ${escapeHtml(line.Name)}</option>`),
+    ].join("");
+    return `
+      <td><input type="text" maxlength="50" class="sheet-cell-input mono" data-idx="${idx}" data-field="WhereHouse" value="${escapeHtml(row.WhereHouse || "")}" placeholder="창고코드" ${row._isNew ? "" : "readonly"} /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="창고명" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Type" value="${escapeHtml(row.Type || "")}" placeholder="예: 원자재창고" /></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Factory">${factoryOptions}</select></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Line">${lineOptions}</select></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
+  validateAndBuild: (row) => {
+    const whereHouse = String(row.WhereHouse || "").trim();
+    const name = String(row.Name || "").trim();
+    const type = String(row.Type || "").trim();
+    const factory = Number(row.Factory);
+    const line = Number(row.Line);
+    if (!whereHouse) return { error: "창고코드(WhereHouse)를 입력하세요." };
+    if (!name) return { error: "창고명(Name)을 입력하세요." };
+    if (!type) return { error: "창고유형(Type)을 입력하세요." };
+    if (![factory, line].every((value) => Number.isInteger(value) && value >= 0 && value <= 32767)) return { error: "공장과 라인은 0~32767 정수여야 합니다." };
+    return { payload: {
+      WhereHouse: whereHouse,
+      Name: name,
+      Type: type,
+      Factory: factory,
+      Line: line,
+      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+    } };
+  },
+  saveBulk: (rows) => api.saveWarehousesBulk(rows),
+  deleteRow: (row) => api.deleteWarehouse(row.WhereHouse),
+  uploadExcel: (file) => api.uploadWarehouseExcel(file, "SYSTEM"),
 });
 
 /* ---------- 5-2. 자재이동 (dbo.MaterialMove) ---------- */
@@ -2271,6 +2866,97 @@ function renderBomSpecVertical(selectedMgmt) {
     </table>`;
 }
 
+let bomFlowRenderTimer = null;
+let bomFlowRenderRevision = 0;
+function renderBomFlowDiagram(rows) {
+  const diagram = document.getElementById("bom-flow-diagram");
+  if (!diagram) return;
+  const snapshot = rows.map((row) => ({ ...row }));
+  clearTimeout(bomFlowRenderTimer);
+  bomFlowRenderTimer = setTimeout(async () => {
+    const revision = ++bomFlowRenderRevision;
+    if (!snapshot.length) {
+      diagram.innerHTML = '<div class="empty-state">선택한 관리번호에 표시할 BOM 데이터가 없습니다.</div>';
+      return;
+    }
+    if (!window.mermaid) {
+      diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다.</div>';
+      return;
+    }
+    if (!mermaidReady) {
+      window.mermaid.initialize({
+        startOnLoad: false,
+        securityLevel: "strict",
+        theme: "base",
+        themeVariables: {
+          primaryColor: "#eff6ff",
+          primaryTextColor: "#0f172a",
+          primaryBorderColor: "#2563eb",
+          lineColor: "#64748b",
+          fontFamily: "Segoe UI, sans-serif",
+        },
+      });
+      mermaidReady = true;
+    }
+
+    const clean = (value) => String(value ?? "")
+      .replace(/[^0-9a-zA-Z가-힣ㄱ-ㅎㅏ-ㅣ ._-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const grouped = new Map();
+    snapshot.forEach((row) => {
+      const management = String(row.Management || "미지정");
+      if (!grouped.has(management)) grouped.set(management, []);
+      grouped.get(management).push(row);
+    });
+
+    const lines = ["flowchart LR", "classDef bomProduct fill:#dbeafe,stroke:#1d4ed8,color:#0f172a,stroke-width:2px", "classDef bomMaterial fill:#f8fafc,stroke:#64748b,color:#0f172a"];
+    let groupIndex = 0;
+    for (const [management, items] of grouped.entries()) {
+      groupIndex += 1;
+      const managementMeta = bomManagementOptions.find((item) => item.Management === management);
+      const managementLabel = clean(`${management} ${managementMeta?.Name || ""}`);
+      lines.push(`subgraph bom_group_${groupIndex}["${managementLabel}"]`);
+      const productId = `bom_product_${groupIndex}`;
+      lines.push(`${productId}["${managementLabel}"]`, `class ${productId} bomProduct`);
+      const materialNodes = new Map();
+      const rowsWithNodes = items.map((row, index) => {
+        const id = `bom_m${groupIndex}_r${index + 1}`;
+        if (!materialNodes.has(String(row.Material))) materialNodes.set(String(row.Material), id);
+        const name = clean(row.MaterialName || row.Material || "자재 미지정");
+        lines.push(`${id}["${name} · ${clean(row.Material)}"]`, `class ${id} bomMaterial`);
+        return { row, id };
+      });
+      for (const { row, id } of rowsWithNodes) {
+        const parentCode = String(row.Parents || "");
+        const parentId = parentCode && parentCode !== String(row.Material)
+          ? materialNodes.get(parentCode)
+          : null;
+        const sourceId = parentId || productId;
+        const processName = clean(row.ProcessName || (Number(row.Process) ? `공정 ${row.Process}` : "공정 없음"));
+        const edgeLabel = clean(`수량 ${Number(row.Qty) || 0} · ${processName}`);
+        lines.push(`${sourceId} -->|${edgeLabel}| ${id}`);
+      }
+      lines.push("end");
+    }
+    try {
+      const result = await window.mermaid.render(`bom-flow-${revision}`, lines.join("\n"));
+      if (revision !== bomFlowRenderRevision) return;
+      diagram.innerHTML = result.svg;
+      const svg = diagram.querySelector("svg");
+      if (svg) {
+        svg.removeAttribute("height");
+        svg.style.maxWidth = "none";
+        svg.style.height = "auto";
+      }
+    } catch (err) {
+      if (revision === bomFlowRenderRevision) {
+        diagram.innerHTML = `<div class="empty-state">BOM 흐름도를 그리지 못했습니다: ${escapeHtml(err.message)}</div>`;
+      }
+    }
+  }, 100);
+}
+
 function buildBomTreeOrder(rows, includeCollapsed = false) {
   // 같은 관리번호 내에서 Parents -> Material 계층 순서로 정렬하고
   // Root는 depth=0 (Level=1), 하위로 한 단계 내려갈 때마다 +1 증가
@@ -2352,6 +3038,7 @@ function renderBomTreeSheet() {
   countEl.textContent = `${bomSheetRows.length}건`;
   checkAllEl.checked = bomSheetRows.length > 0 && bomSheetRows.every((r) => r._checked);
   renderBomSpecVertical(selectedMgmt);
+  renderBomFlowDiagram(bomSheetRows);
 
   if (!bomSheetRows.length) {
     tbody.innerHTML = `<tr><td colspan="11" class="empty-state">조회된 BOM 데이터가 없습니다.</td></tr>`;
@@ -2646,6 +3333,7 @@ const bomSheet = {
           const tr = e.target.closest("tr");
           if (tr) tr.classList.add("row-dirty");
         }
+        renderBomFlowDiagram(bomSheetRows);
       }
     });
   },
@@ -2975,7 +3663,10 @@ function openMachineStopModal(machineCode, name) {
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
   try {
-    const collapsedGroups = JSON.parse(localStorage.getItem("mes-sidebar-collapsed") || "[]");
+    const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
+    const collapsedGroups = savedCollapsedGroups === null
+      ? ["master-data"]
+      : JSON.parse(savedCollapsedGroups);
     if (Array.isArray(collapsedGroups)) {
       document.querySelectorAll(".nav-group").forEach((group) => {
         const collapsed = collapsedGroups.includes(group.dataset.group);
@@ -3084,6 +3775,8 @@ function bindEvents() {
 
   // 창고별 자재재고 / 자재이동 / 관리번호별 BOM 이벤트 바인딩
   inventorySheet.bind();
+  materialSheet.bind();
+  warehouseSheet.bind();
   document.getElementById("mm-from-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-mgmt").addEventListener("change", loadMaterialMoveView);
@@ -3294,6 +3987,11 @@ function bindEvents() {
 
   // 관리번호 / 불량코드 / 알람코드 스프레드시트 이벤트 바인딩
   managementSheet.bind();
+  employeeSheet.bind();
+  lineSheet.bind();
+  routingSheet.bind();
+  routingProcessSheet.bind();
+  specSheet.bind();
   document.getElementById("btn-mgmt-bom").addEventListener("click", async () => {
     const checked = managementSheet.getCheckedRows();
     let targetRow = null;

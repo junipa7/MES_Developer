@@ -119,6 +119,20 @@ body {
   transition: background 0.15s, color 0.15s, box-shadow 0.15s;
 }
 
+.nav-group-nested {
+  margin-top: 2px;
+}
+
+.nav-group-nested > .nav-group-toggle {
+  padding: 7px 9px;
+  font-size: 12.5px;
+}
+
+.nav-group-nested > .nav-sublist {
+  padding-left: 12px;
+  margin-left: 12px;
+}
+
 .nav-group-toggle:hover {
   background: var(--sidebar-hover);
   color: #fff;
@@ -821,6 +835,81 @@ body {
 
 .bar-fill.blue { background: var(--primary); }
 .bar-fill.red { background: var(--danger); }
+
+.daily-input-chart {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.daily-input-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 12px;
+  max-height: 76px;
+  overflow: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.daily-input-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.daily-input-legend-item i {
+  width: 9px;
+  height: 9px;
+  flex: 0 0 9px;
+  border-radius: 2px;
+}
+
+.daily-input-rows {
+  display: grid;
+  gap: 6px;
+}
+
+.daily-input-row {
+  display: grid;
+  grid-template-columns: 42px minmax(60px, 1fr) 62px;
+  align-items: center;
+  gap: 8px;
+  min-height: 17px;
+  font-size: 11px;
+}
+
+.daily-input-date {
+  color: var(--muted);
+}
+
+.daily-input-track {
+  display: flex;
+  height: 17px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: #e2e8f0;
+}
+
+.daily-input-segment {
+  display: flex;
+  min-width: 1px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.daily-input-total {
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+}
 
 .bar-value {
   text-align: right;
@@ -1820,6 +1909,62 @@ input:focus, select:focus, textarea:focus {
 }
 
 .erd-diagram svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+.routing-flow-panel {
+  margin-top: 16px;
+}
+
+.routing-flow-viewport {
+  min-height: 320px;
+  max-height: 68vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  background-image: radial-gradient(#cbd5e1 0.7px, transparent 0.7px);
+  background-size: 16px 16px;
+}
+
+.routing-flow-diagram {
+  width: max-content;
+  min-width: 100%;
+  min-height: 320px;
+  padding: 20px;
+}
+
+.routing-flow-diagram svg {
+  display: block;
+  max-width: none;
+  height: auto;
+}
+
+.bom-flow-section {
+  margin-top: 16px;
+}
+
+.bom-flow-viewport {
+  min-height: 320px;
+  max-height: 68vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background-color: var(--surface);
+  background-image: radial-gradient(#cbd5e1 0.7px, transparent 0.7px);
+  background-size: 16px 16px;
+}
+
+.bom-flow-diagram {
+  width: max-content;
+  min-width: 100%;
+  min-height: 320px;
+  padding: 20px;
+}
+
+.bom-flow-diagram svg {
   display: block;
   max-width: none;
   height: auto;

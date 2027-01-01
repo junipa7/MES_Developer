@@ -38,6 +38,7 @@ from app.schemas.mes_schemas import (
     BomSaveRequest,
     DefectSaveRequest,
     FactorySaveRequest,
+    LineSaveRequest,
     InputPlanSaveRequest,
     LotCreateRequest,
     LotProcessRunRequest,
@@ -47,9 +48,14 @@ from app.schemas.mes_schemas import (
     MachineStopRequest,
     ManagementSaveRequest,
     ManagementSpecSaveRequest,
+    MaterialSaveRequest,
+    RoutingSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
     ProcessSaveRequest,
+    RoutingProcessSaveRequest,
+    SpecSaveRequest,
+    WhereHouseSaveRequest,
     SpecResultSaveRequest,
 )
 
@@ -169,6 +175,78 @@ def get_dashboard_summary(db: Session) -> dict:
         for r in recent_results
     ]
 
+    daily_end_date = date.today()
+    daily_start_time = datetime.combine(daily_end_date - timedelta(days=13), datetime.min.time())
+    daily_end_time = datetime.combine(daily_end_date + timedelta(days=1), datetime.min.time())
+    daily_lots = (
+        db.query(Lot.Management, Lot.InputQty, Lot.EventTime)
+        .filter(Lot.EventTime >= daily_start_time, Lot.EventTime < daily_end_time)
+        .all()
+    )
+    daily_dates = [
+        (daily_end_date - timedelta(days=offset)).isoformat()
+        for offset in range(13, -1, -1)
+    ]
+    daily_quantities: dict[str, dict[str, int]] = {}
+    for lot_management, input_qty, event_time in daily_lots:
+        if not event_time:
+            continue
+        day_key = event_time.date().isoformat()
+        daily_quantities.setdefault(lot_management, {})[day_key] = (
+            daily_quantities.get(lot_management, {}).get(day_key, 0) + int(input_qty or 0)
+        )
+    daily_input_stats = {
+        "dates": daily_dates,
+        "series": [
+            {
+                "management": management,
+                "name": mgmts.get(management, management),
+                "data": [daily_quantities[management].get(day_key, 0) for day_key in daily_dates],
+            }
+            for management in sorted(
+                daily_quantities,
+                key=lambda code: (-sum(daily_quantities[code].values()), code),
+            )
+        ],
+    }
+
+    daily_process_rows = (
+        db.query(ProcessResult.Process, ProcessResult.ResultQty, ProcessResult.DefectQty, ProcessResult.FinishTime)
+        .filter(ProcessResult.FinishTime >= daily_start_time, ProcessResult.FinishTime < daily_end_time)
+        .all()
+    )
+    daily_process_quantities: dict[int, dict[str, dict[str, int]]] = {}
+    for process_code, good_qty, defect_qty, finish_time in daily_process_rows:
+        if not finish_time:
+            continue
+        day_key = finish_time.date().isoformat()
+        process_days = daily_process_quantities.setdefault(process_code, {})
+        day_totals = process_days.setdefault(day_key, {"good": 0, "defect": 0})
+        day_totals["good"] += int(good_qty or 0)
+        day_totals["defect"] += int(defect_qty or 0)
+    daily_process_stats = {
+        "dates": daily_dates,
+        "series": [
+            {
+                "process": process_code,
+                "name": procs.get(process_code, str(process_code)),
+                "good": [daily_process_quantities[process_code].get(day_key, {}).get("good", 0) for day_key in daily_dates],
+                "defect": [daily_process_quantities[process_code].get(day_key, {}).get("defect", 0) for day_key in daily_dates],
+                "data": [
+                    sum(daily_process_quantities[process_code].get(day_key, {}).values())
+                    for day_key in daily_dates
+                ],
+            }
+            for process_code in sorted(
+                daily_process_quantities,
+                key=lambda code: (
+                    -sum(sum(day.values()) for day in daily_process_quantities[code].values()),
+                    code,
+                ),
+            )
+        ],
+    }
+
     return {
         "kpi": {
             "plan_total": plan_total,
@@ -186,6 +264,8 @@ def get_dashboard_summary(db: Session) -> dict:
         },
         "factory_stats": list(factory_map.values()),
         "defect_stats": [{"name": r.Name, "qty": int(r.qty)} for r in defect_rows if r.qty > 0],
+        "daily_input_stats": daily_input_stats,
+        "daily_process_stats": daily_process_stats,
         "recent_lots": lot_items,
         "recent_results": result_items,
     }
@@ -874,6 +954,32 @@ def delete_factory(db: Session, factory_code: int) -> dict:
     return {"ok": True, "Factory": factory_code, "message": f"공장 {factory_code} 삭제 완료"}
 
 
+# ---------- 라인(dbo.Line) 관리 ----------
+def save_line(db: Session, payload: LineSaveRequest) -> dict:
+    now = datetime.now()
+    name = payload.Name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="라인명(Name)을 입력하세요.")
+    line = db.query(Line).filter(Line.Line == payload.Line).first()
+    if line is None:
+        line = Line(Line=payload.Line)
+        db.add(line)
+    line.Name = name
+    line.EventTime = now
+    line.EventUser = payload.EventUser.strip() or "SYSTEM"
+    db.commit()
+    return {"ok": True, "Line": payload.Line, "message": f"라인 {payload.Line} 저장 완료"}
+
+
+def delete_line(db: Session, line_code: int) -> dict:
+    line = db.query(Line).filter(Line.Line == line_code).first()
+    if line is None:
+        raise HTTPException(status_code=404, detail=f"삭제할 라인코드가 없습니다. [Line = {line_code}]")
+    db.delete(line)
+    db.commit()
+    return {"ok": True, "Line": line_code, "message": f"라인 {line_code} 삭제 완료"}
+
+
 # ---------- 관리번호(dbo.Management) 관리 ----------
 def select_managements(db: Session, management: str = "전체") -> list[dict]:
     mgmt_val = (management or "전체").strip() or "전체"
@@ -1169,6 +1275,302 @@ def delete_alarm(db: Session, alarm_code: str) -> dict:
     db.delete(existing)
     db.commit()
     return {"ok": True, "Alarm": alarm_code, "message": f"알람코드 {alarm_code} 삭제 완료"}
+
+
+# ---------- 자재 기준정보(dbo.Material) 관리 ----------
+def list_materials(db: Session) -> list[dict]:
+    rows = db.query(Material).order_by(Material.Material.asc()).all()
+    return [
+        {
+            "Material": row.Material,
+            "Name": row.Name,
+            "Type": row.Type,
+            "EventTime": row.EventTime.isoformat() if row.EventTime else None,
+            "EventUser": row.EventUser,
+        }
+        for row in rows
+    ]
+
+
+def save_material(db: Session, payload: MaterialSaveRequest) -> dict:
+    code = payload.Material.strip()
+    name = payload.Name.strip()
+    material_type = payload.Type.strip()
+    user = payload.EventUser.strip() or "SYSTEM"
+    if not code or not name or not material_type:
+        raise HTTPException(status_code=400, detail="자재코드(Material), 자재명(Name), 자재유형(Type)을 입력하세요.")
+
+    now = datetime.now()
+    existing = db.query(Material).filter(Material.Material == code).first()
+    if existing:
+        existing.Name = name
+        existing.Type = material_type
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(Material(Material=code, Name=name, Type=material_type, EventTime=now, EventUser=user))
+    db.commit()
+    return {"ok": True, "Material": code, "message": f"자재 {code} 저장 완료"}
+
+
+def delete_material(db: Session, material_code: str) -> dict:
+    existing = db.query(Material).filter(Material.Material == material_code).first()
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"삭제할 자재가 없습니다. [Material = {material_code}]")
+    try:
+        db.delete(existing)
+        db.commit()
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"자재 {material_code} 삭제 실패: 재고 또는 BOM에서 사용 중인지 확인하세요.") from exc
+    return {"ok": True, "Material": material_code, "message": f"자재 {material_code} 삭제 완료"}
+
+
+# ---------- 라우팅 기준정보(dbo.Routing) 관리 ----------
+def list_routings(db: Session) -> list[dict]:
+    rows = db.query(Routing).order_by(Routing.Routing.asc()).all()
+    return [
+        {
+            "Routing": row.Routing,
+            "Name": row.Name,
+            "EventTime": row.EventTime.isoformat() if row.EventTime else None,
+            "EventUser": row.EventUser,
+        }
+        for row in rows
+    ]
+
+
+def save_routing(db: Session, payload: RoutingSaveRequest) -> dict:
+    code = payload.Routing
+    name = payload.Name.strip()
+    user = payload.EventUser.strip() or "SYSTEM"
+    if not name:
+        raise HTTPException(status_code=400, detail="라우팅명(Name)을 입력하세요.")
+
+    now = datetime.now()
+    existing = db.query(Routing).filter(Routing.Routing == code).first()
+    if existing:
+        existing.Name = name
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(Routing(Routing=code, Name=name, EventTime=now, EventUser=user))
+    db.commit()
+    return {"ok": True, "Routing": code, "message": f"라우팅 {code} 저장 완료"}
+
+
+def delete_routing(db: Session, routing_code: int) -> dict:
+    existing = db.query(Routing).filter(Routing.Routing == routing_code).first()
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"삭제할 라우팅이 없습니다. [Routing = {routing_code}]")
+    used_by_management = db.query(Management).filter(Management.Routing == routing_code).first()
+    used_by_process = db.query(RoutingProcess).filter(RoutingProcess.Routing == routing_code).first()
+    if used_by_management or used_by_process:
+        raise HTTPException(status_code=400, detail=f"라우팅 {routing_code}은 관리번호 또는 라우팅 공정에서 사용 중이라 삭제할 수 없습니다.")
+    db.delete(existing)
+    db.commit()
+    return {"ok": True, "Routing": routing_code, "message": f"라우팅 {routing_code} 삭제 완료"}
+
+
+def list_routing_processes(db: Session, routing_code: int) -> list[dict]:
+    routing_names = {row.Routing: row.Name for row in db.query(Routing).all()}
+    process_names = {row.Process: row.Name for row in db.query(Process).all()}
+    rows = (
+        db.query(RoutingProcess)
+        .filter(RoutingProcess.Routing == routing_code)
+        .order_by(RoutingProcess.RoutingNo.asc())
+        .all()
+    )
+    return [
+        {
+            "RoutingNo": row.RoutingNo,
+            "Routing": row.Routing,
+            "RoutingName": routing_names.get(row.Routing, str(row.Routing)),
+            "Process": row.Process,
+            "ProcessName": process_names.get(row.Process, str(row.Process)),
+            "Work": row.Work,
+            "PrevNo": row.PrevNo,
+            "NextNo": row.NextNo,
+            "ReworkNo": row.ReworkNo,
+            "PlanLeadTime": row.PlanLeadTime,
+            "EventTime": row.EventTime.isoformat() if row.EventTime else None,
+            "EventUser": row.EventUser,
+        }
+        for row in rows
+    ]
+
+
+def save_routing_process(db: Session, payload: RoutingProcessSaveRequest) -> dict:
+    if not db.query(Routing).filter(Routing.Routing == payload.Routing).first():
+        raise HTTPException(status_code=400, detail=f"라우팅이 없습니다. [Routing = {payload.Routing}]")
+    if not db.query(Process).filter(Process.Process == payload.Process).first():
+        raise HTTPException(status_code=400, detail=f"공정이 없습니다. [Process = {payload.Process}]")
+
+    routing_no = payload.RoutingNo
+    if routing_no == 0:
+        routing_no = (db.query(func.max(RoutingProcess.RoutingNo)).scalar() or 0) + 1
+    existing = db.query(RoutingProcess).filter(RoutingProcess.RoutingNo == routing_no).first()
+    if existing and existing.Routing != payload.Routing:
+        raise HTTPException(status_code=400, detail=f"RoutingNo {routing_no}은 다른 라우팅에서 사용 중입니다.")
+
+    now = datetime.now()
+    values = {
+        "Routing": payload.Routing,
+        "Process": payload.Process,
+        "Work": payload.Work.strip(),
+        "PrevNo": payload.PrevNo,
+        "NextNo": payload.NextNo,
+        "ReworkNo": payload.ReworkNo,
+        "PlanLeadTime": payload.PlanLeadTime,
+        "EventTime": now,
+        "EventUser": payload.EventUser.strip() or "SYSTEM",
+    }
+    if existing:
+        for key, value in values.items():
+            setattr(existing, key, value)
+    else:
+        db.add(RoutingProcess(RoutingNo=routing_no, **values))
+    db.commit()
+    return {"ok": True, "RoutingNo": routing_no, "message": f"라우팅 공정 {routing_no} 저장 완료"}
+
+
+def delete_routing_process(db: Session, routing_no: int, routing_code: int) -> dict:
+    existing = (
+        db.query(RoutingProcess)
+        .filter(RoutingProcess.RoutingNo == routing_no, RoutingProcess.Routing == routing_code)
+        .first()
+    )
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"삭제할 라우팅 공정이 없습니다. [RoutingNo = {routing_no}]")
+    if db.query(Lot).filter(Lot.RoutingNo == routing_no).first():
+        raise HTTPException(status_code=400, detail=f"라우팅 공정 {routing_no}은 LOT 이력에서 사용 중이라 삭제할 수 없습니다.")
+    db.delete(existing)
+    db.commit()
+    return {"ok": True, "RoutingNo": routing_no, "message": f"라우팅 공정 {routing_no} 삭제 완료"}
+
+
+# ---------- 사양 기준정보(dbo.Spec) 관리 ----------
+def list_specs(db: Session) -> list[dict]:
+    rows = db.query(Spec).order_by(Spec.Spec.asc()).all()
+    return [
+        {
+            "Spec": row.Spec,
+            "Name": row.Name,
+            "Type": row.Type,
+            "COMBO": row.COMBO,
+            "EventTime": row.EventTime.isoformat() if row.EventTime else None,
+            "EventUser": row.EventUser,
+        }
+        for row in rows
+    ]
+
+
+def save_spec(db: Session, payload: SpecSaveRequest) -> dict:
+    name = payload.Name.strip()
+    spec_type = payload.Type.strip()
+    combo = payload.COMBO.strip() or "없음"
+    user = payload.EventUser.strip() or "SYSTEM"
+    if not name or not spec_type:
+        raise HTTPException(status_code=400, detail="사양명(Name)과 형식(Type)을 입력하세요.")
+    now = datetime.now()
+    existing = db.query(Spec).filter(Spec.Spec == payload.Spec).first()
+    if existing:
+        existing.Name = name
+        existing.Type = spec_type
+        existing.COMBO = combo
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(Spec(
+            Spec=payload.Spec,
+            Name=name,
+            Type=spec_type,
+            COMBO=combo,
+            EventTime=now,
+            EventUser=user,
+        ))
+    db.commit()
+    return {"ok": True, "Spec": payload.Spec, "message": f"사양 {payload.Spec} 저장 완료"}
+
+
+def delete_spec(db: Session, spec_code: int) -> dict:
+    existing = db.query(Spec).filter(Spec.Spec == spec_code).first()
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"삭제할 사양이 없습니다. [Spec = {spec_code}]")
+    used_in_management = db.query(ManagementSpec).filter(ManagementSpec.Spec == spec_code).first()
+    used_in_results = db.query(SpecResult).filter(SpecResult.Spec == spec_code).first()
+    if used_in_management or used_in_results:
+        raise HTTPException(status_code=400, detail=f"사양 {spec_code}은 기종별 사양 또는 검사실적에서 사용 중이라 삭제할 수 없습니다.")
+    db.delete(existing)
+    db.commit()
+    return {"ok": True, "Spec": spec_code, "message": f"사양 {spec_code} 삭제 완료"}
+
+
+# ---------- 창고 기준정보(dbo.WhereHouse) 관리 ----------
+def list_warehouses(db: Session) -> list[dict]:
+    rows = db.query(WhereHouse).order_by(WhereHouse.WhereHouse.asc()).all()
+    return [
+        {
+            "WhereHouse": row.WhereHouse,
+            "Name": row.Name,
+            "Type": row.Type,
+            "Factory": row.Factory,
+            "Line": row.Line,
+            "EventTime": row.EventTime.isoformat() if row.EventTime else None,
+            "EventUser": row.EventUser,
+        }
+        for row in rows
+    ]
+
+
+def save_warehouse(db: Session, payload: WhereHouseSaveRequest) -> dict:
+    code = payload.WhereHouse.strip()
+    name = payload.Name.strip()
+    warehouse_type = payload.Type.strip()
+    user = payload.EventUser.strip() or "SYSTEM"
+    if not code or not name or not warehouse_type:
+        raise HTTPException(status_code=400, detail="창고코드, 창고명, 창고유형을 모두 입력하세요.")
+    if payload.Factory != 0 and not db.query(Factory).filter(Factory.Factory == payload.Factory).first():
+        raise HTTPException(status_code=400, detail=f"공장코드가 없습니다. [Factory = {payload.Factory}]")
+    if payload.Line != 0 and not db.query(Line).filter(Line.Line == payload.Line).first():
+        raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+
+    now = datetime.now()
+    existing = db.query(WhereHouse).filter(WhereHouse.WhereHouse == code).first()
+    if existing:
+        existing.Name = name
+        existing.Type = warehouse_type
+        existing.Factory = payload.Factory
+        existing.Line = payload.Line
+        existing.EventTime = now
+        existing.EventUser = user
+    else:
+        db.add(WhereHouse(
+            WhereHouse=code,
+            Name=name,
+            Type=warehouse_type,
+            Factory=payload.Factory,
+            Line=payload.Line,
+            EventTime=now,
+            EventUser=user,
+        ))
+    db.commit()
+    return {"ok": True, "WhereHouse": code, "message": f"창고 {code} 저장 완료"}
+
+
+def delete_warehouse(db: Session, warehouse_code: str) -> dict:
+    existing = db.query(WhereHouse).filter(WhereHouse.WhereHouse == warehouse_code).first()
+    if not existing:
+        raise HTTPException(status_code=404, detail=f"삭제할 창고가 없습니다. [WhereHouse = {warehouse_code}]")
+    used_in_inventory = db.query(MaterialInventory).filter(MaterialInventory.WhereHouse == warehouse_code).first()
+    used_in_moves = db.query(MaterialMove).filter(
+        (MaterialMove.WhereHouse == warehouse_code) | (MaterialMove.MoveHouse == warehouse_code)
+    ).first()
+    if used_in_inventory or used_in_moves:
+        raise HTTPException(status_code=400, detail=f"창고 {warehouse_code}은 재고 또는 자재이동에서 사용 중이라 삭제할 수 없습니다.")
+    db.delete(existing)
+    db.commit()
+    return {"ok": True, "WhereHouse": warehouse_code, "message": f"창고 {warehouse_code} 삭제 완료"}
 
 
 # ---------- 창고별 자재재고(dbo.MaterialInventory) 관리 ----------

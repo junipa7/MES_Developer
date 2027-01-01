@@ -71,7 +71,7 @@ class DefectResult(Base):
 class Employee(Base):
     __tablename__ = "Employee"
 
-    Employee = Column(SmallInteger, primary_key=True)
+    Employee = Column(SmallInteger, primary_key=True, autoincrement=False)
     Name = Column(String(50), nullable=False)
     Process = Column(SmallInteger, nullable=False)
     Status = Column(String(50), nullable=False)
@@ -82,7 +82,7 @@ class Employee(Base):
 class Factory(Base):
     __tablename__ = "Factory"
 
-    Factory = Column(SmallInteger, primary_key=True)
+    Factory = Column(SmallInteger, primary_key=True, autoincrement=False)
     Name = Column(String(50), nullable=False)
     EventTime = Column(DateTime, nullable=False, default=datetime.now)
     EventUser = Column(String(50), nullable=False, default="SYSTEM")
@@ -114,7 +114,7 @@ class LastSerial(Base):
 class Line(Base):
     __tablename__ = "Line"
 
-    Line = Column(SmallInteger, primary_key=True)
+    Line = Column(SmallInteger, primary_key=True, autoincrement=False)
     Name = Column(String(50), nullable=False)
     EventTime = Column(DateTime, nullable=False, default=datetime.now)
     EventUser = Column(String(50), nullable=False, default="SYSTEM")

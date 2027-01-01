@@ -101,6 +101,30 @@ class FactoryBulkSaveRequest(BaseModel):
     rows: list[FactorySaveRequest]
 
 
+# ---------- 직원 관리 (dbo.Employee) ----------
+class EmployeeSaveRequest(BaseModel):
+    Employee: int = Field(..., ge=0, le=32767)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Process: int = Field(..., ge=0, le=32767)
+    Status: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class EmployeeBulkSaveRequest(BaseModel):
+    rows: list[EmployeeSaveRequest]
+
+
+# ---------- 라인 관리 (dbo.Line) ----------
+class LineSaveRequest(BaseModel):
+    Line: int = Field(..., ge=1, le=32767)
+    Name: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class LineBulkSaveRequest(BaseModel):
+    rows: list[LineSaveRequest]
+
+
 # ---------- 관리번호 (dbo.Management) ----------
 class ManagementSaveRequest(BaseModel):
     Management: str = Field("", max_length=50)  # 신규 시 공백 허용(Management_Create 자동채번)
@@ -143,6 +167,73 @@ class AlarmSaveRequest(BaseModel):
 
 class AlarmBulkSaveRequest(BaseModel):
     rows: list[AlarmSaveRequest]
+
+
+# ---------- 자재 기준정보 (dbo.Material) ----------
+class MaterialSaveRequest(BaseModel):
+    Material: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Type: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class MaterialBulkSaveRequest(BaseModel):
+    rows: list[MaterialSaveRequest]
+
+
+# ---------- 라우팅 기준정보 (dbo.Routing) ----------
+class RoutingSaveRequest(BaseModel):
+    Routing: int = Field(..., ge=1, le=2147483647)
+    Name: str = Field(..., min_length=1, max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class RoutingBulkSaveRequest(BaseModel):
+    rows: list[RoutingSaveRequest]
+
+
+# ---------- 라우팅 공정 (dbo.RoutingProcess) ----------
+class RoutingProcessSaveRequest(BaseModel):
+    RoutingNo: int = Field(0, ge=0, le=2147483647)
+    Routing: int = Field(..., ge=1, le=2147483647)
+    Process: int = Field(..., ge=0, le=32767)
+    Work: str = Field(..., min_length=1, max_length=50)
+    PrevNo: int = Field(0, ge=0, le=2147483647)
+    NextNo: int = Field(0, ge=0, le=2147483647)
+    ReworkNo: int = Field(0, ge=0, le=2147483647)
+    PlanLeadTime: int = Field(0, ge=0, le=2147483647)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class RoutingProcessBulkSaveRequest(BaseModel):
+    rows: list[RoutingProcessSaveRequest]
+
+
+# ---------- 사양 기준정보 (dbo.Spec) ----------
+class SpecSaveRequest(BaseModel):
+    Spec: int = Field(..., ge=1, le=32767)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Type: str = Field(..., min_length=1, max_length=50)
+    COMBO: str = Field("없음", max_length=50)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class SpecBulkSaveRequest(BaseModel):
+    rows: list[SpecSaveRequest]
+
+
+# ---------- 창고 기준정보 (dbo.WhereHouse) ----------
+class WhereHouseSaveRequest(BaseModel):
+    WhereHouse: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Type: str = Field(..., min_length=1, max_length=50)
+    Factory: int = Field(0, ge=0, le=32767)
+    Line: int = Field(0, ge=0, le=32767)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class WhereHouseBulkSaveRequest(BaseModel):
+    rows: list[WhereHouseSaveRequest]
 
 
 # ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------

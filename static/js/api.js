@@ -359,7 +359,28 @@ const api = {
       "UPLOAD FACTORY",
       file
     ),
+  getEmployees: () => api.request("/api/employees"),
+  saveEmployeesBulk: (rows) =>
+    api.request("/api/employees/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteEmployee: (employeeCode) =>
+    api.request(`/api/employees/${encodeURIComponent(employeeCode)}`, { method: "DELETE" }),
+  uploadEmployeeExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/employees/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD EMPLOYEE",
+      file
+    ),
   getLines: () => api.request("/api/lines"),
+  saveLinesBulk: (rows) =>
+    api.request("/api/lines/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteLine: (lineCode) =>
+    api.request(`/api/lines/${encodeURIComponent(lineCode)}`, { method: "DELETE" }),
+  uploadLineExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/lines/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD LINE",
+      file
+    ),
   getProcesses: (gubun = "전체") =>
     api.request(`/api/processes?gubun=${encodeURIComponent(gubun || "전체")}`),
   saveProcess: (body) =>
@@ -375,6 +396,28 @@ const api = {
       file
     ),
   getRoutings: () => api.request("/api/routings"),
+  getRoutingProcesses: (routing) =>
+    api.request(`/api/routing-processes?routing=${encodeURIComponent(routing)}`),
+  saveRoutingProcessesBulk: (rows) =>
+    api.request("/api/routing-processes/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteRoutingProcess: (routing, routingNo) =>
+    api.request(`/api/routing-processes/${encodeURIComponent(routing)}/${encodeURIComponent(routingNo)}`, { method: "DELETE" }),
+  uploadRoutingProcessExcel: (routing, file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/routing-processes/excel-upload?routing=${encodeURIComponent(routing)}&event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD ROUTING PROCESS",
+      file
+    ),
+  saveRoutingsBulk: (rows) =>
+    api.request("/api/routings/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteRouting: (routing) =>
+    api.request(`/api/routings/${encodeURIComponent(routing)}`, { method: "DELETE" }),
+  uploadRoutingExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/routings/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD ROUTING",
+      file
+    ),
   getManagements: (management = "전체") =>
     api.request(`/api/managements?management=${encodeURIComponent(management || "전체")}`),
   saveManagementsBulk: (rows) =>
@@ -411,7 +454,27 @@ const api = {
       file
     ),
   getMaterials: () => api.request("/api/materials"),
+  saveMaterialsBulk: (rows) =>
+    api.request("/api/materials/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteMaterial: (material) =>
+    api.request(`/api/materials/${encodeURIComponent(material)}`, { method: "DELETE" }),
+  uploadMaterialExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/materials/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD MATERIAL",
+      file
+    ),
   getWarehouses: () => api.request("/api/warehouses"),
+  saveWarehousesBulk: (rows) =>
+    api.request("/api/warehouses/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteWarehouse: (whereHouse) =>
+    api.request(`/api/warehouses/${encodeURIComponent(whereHouse)}`, { method: "DELETE" }),
+  uploadWarehouseExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/warehouses/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD WAREHOUSE",
+      file
+    ),
   getInventory: (wh = "전체") =>
     api.request(`/api/inventory?where_house=${encodeURIComponent(wh || "전체")}`),
   saveInventoryBulk: (rows) =>
@@ -473,6 +536,16 @@ const api = {
     api.request("/api/lots/release", { method: "POST", body: JSON.stringify(body) }),
   getProcessResults: (limit = 50) => api.request(`/api/process-results?limit=${limit}`),
   getSpecs: () => api.request("/api/specs"),
+  saveSpecsBulk: (rows) =>
+    api.request("/api/specs/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteSpec: (spec) =>
+    api.request(`/api/specs/${encodeURIComponent(spec)}`, { method: "DELETE" }),
+  uploadSpecExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/specs/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD SPEC",
+      file
+    ),
   getManagementSpecs: (management, process, includeTemplate = false) => {
     const qs = new URLSearchParams({ management });
     if (process !== undefined && process !== null && process !== "") qs.set("process", String(process));
