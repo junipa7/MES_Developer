@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20261230-4" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270101-5" />
 </head>
 
 <body>
@@ -20,18 +20,29 @@
         </div>
       </div>
 
-      <nav class="nav-list" aria-label="주요 메뉴">
-        <button class="nav-item active" data-view="dashboard">
-          <span class="nav-dot"></span>대시보드
-        </button>
+      <nav class="nav-list" aria-label="주요 메뉴" role="tree">
+        <div class="nav-group" data-group="status">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-status" role="treeitem">
+            <span class="nav-group-label">현황</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist" id="nav-children-status" role="group">
+            <button class="nav-item nav-sub-item active" data-view="dashboard">
+              <span class="nav-dot"></span>대시보드
+            </button>
+            <button class="nav-item nav-sub-item" data-view="erd">
+              <span class="nav-dot"></span>ERD
+            </button>
+          </div>
+        </div>
 
         <!-- 대그룹: 설계 -->
         <div class="nav-group" data-group="design">
-          <button type="button" class="nav-group-toggle" aria-expanded="true">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-design" role="treeitem">
             <span class="nav-group-label">설계</span>
             <span class="nav-chevron">▾</span>
           </button>
-          <div class="nav-sublist">
+          <div class="nav-sublist" id="nav-children-design" role="group">
             <button class="nav-item nav-sub-item" data-view="managements">
               <span class="nav-dot"></span>관리번호 (Management)
             </button>
@@ -46,11 +57,11 @@
 
         <!-- 대그룹: 제조 -->
         <div class="nav-group" data-group="manufacturing">
-          <button type="button" class="nav-group-toggle" aria-expanded="true">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-manufacturing" role="treeitem">
             <span class="nav-group-label">제조</span>
             <span class="nav-chevron">▾</span>
           </button>
-          <div class="nav-sublist">
+          <div class="nav-sublist" id="nav-children-manufacturing" role="group">
             <button class="nav-item nav-sub-item" data-view="plans">
               <span class="nav-dot"></span>투입계획 (InputPlan)
             </button>
@@ -68,11 +79,11 @@
 
         <!-- 대그룹: 품질 -->
         <div class="nav-group" data-group="quality">
-          <button type="button" class="nav-group-toggle" aria-expanded="true">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-quality" role="treeitem">
             <span class="nav-group-label">품질</span>
             <span class="nav-chevron">▾</span>
           </button>
-          <div class="nav-sublist">
+          <div class="nav-sublist" id="nav-children-quality" role="group">
             <button class="nav-item nav-sub-item" data-view="defects">
               <span class="nav-dot"></span>불량코드 (Defect)
             </button>
@@ -84,11 +95,11 @@
 
         <!-- 대그룹: 설비 -->
         <div class="nav-group" data-group="equipment">
-          <button type="button" class="nav-group-toggle" aria-expanded="true">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-equipment" role="treeitem">
             <span class="nav-group-label">설비</span>
             <span class="nav-chevron">▾</span>
           </button>
-          <div class="nav-sublist">
+          <div class="nav-sublist" id="nav-children-equipment" role="group">
             <button class="nav-item nav-sub-item" data-view="machines">
               <span class="nav-dot"></span>설비 모니터링 (Machine)
             </button>
@@ -97,11 +108,11 @@
 
         <!-- 대그룹: 자재 -->
         <div class="nav-group" data-group="material">
-          <button type="button" class="nav-group-toggle" aria-expanded="true">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-material" role="treeitem">
             <span class="nav-group-label">자재</span>
             <span class="nav-chevron">▾</span>
           </button>
-          <div class="nav-sublist">
+          <div class="nav-sublist" id="nav-children-material" role="group">
             <button class="nav-item nav-sub-item" data-view="inventory">
               <span class="nav-dot"></span>창고별 자재재고 (Inventory)
             </button>
@@ -151,6 +162,31 @@
           <span>좌측 메뉴를 선택하면 새 탭이 열립니다. (최대 20개)</span>
         </div>
         <!-- 1. 대시보드 -->
+        <section id="view-erd" class="view">
+          <div class="toolbar erd-toolbar">
+            <div class="filter-group">
+              <label for="erd-search">테이블 검색</label>
+              <input type="search" id="erd-search" placeholder="테이블 또는 컬럼명" autocomplete="off" />
+              <span id="erd-summary" class="erd-summary">DB 스키마를 불러오는 중...</span>
+            </div>
+            <div class="erd-zoom-controls" aria-label="다이어그램 확대/축소">
+              <button type="button" class="btn btn-secondary" id="btn-erd-zoom-out" aria-label="축소">−</button>
+              <button type="button" class="btn btn-secondary" id="btn-erd-zoom-reset">100%</button>
+              <button type="button" class="btn btn-secondary" id="btn-erd-zoom-in" aria-label="확대">+</button>
+            </div>
+            <button type="button" id="btn-erd-fields-toggle" class="btn btn-secondary" aria-expanded="false">필드 펼치기</button>
+            <button type="button" id="btn-erd-refresh" class="btn btn-secondary">새로고침</button>
+          </div>
+          <div id="erd-source-note" class="erd-source-note hidden"></div>
+          <div class="erd-diagram-viewport">
+            <div id="erd-diagram" class="erd-diagram" aria-live="polite"></div>
+          </div>
+          <details class="erd-source-details">
+            <summary>Mermaid 소스 보기</summary>
+            <pre id="erd-mermaid-source"></pre>
+          </details>
+        </section>
+
         <section id="view-dashboard" class="view active">
           <div class="kpi-grid">
             <article class="kpi-card">
@@ -346,6 +382,10 @@
             <div class="filter-group">
               <label for="machine-factory-filter">공장</label>
               <select id="machine-factory-filter">
+                <option value="">전체</option>
+              </select>
+              <label for="machine-line-filter">라인</label>
+              <select id="machine-line-filter">
                 <option value="">전체</option>
               </select>
               <label for="machine-status-filter">상태</label>
@@ -1072,9 +1112,10 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
   <script src="/static/js/api.js?v=20261230-5"></script>
-  <script src="/static/js/app.js?v=20261230-5"></script>
+  <script src="/static/js/app.js?v=20270101-11"></script>
 </body>
 
 </html>

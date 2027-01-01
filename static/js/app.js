@@ -2,6 +2,7 @@
  * MESDB Core Framework - Frontend Application (Vanilla JS)
  */
 const VIEW_META = {
+  erd: { title: "ERD", subtitle: "데이터베이스 테이블, 컬럼, 키 관계" },
   dashboard: { title: "생산 대시보드", subtitle: "MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약" },
   plans: { title: "투입계획 관리", subtitle: "InputPlan 수립 및 LOT 생성 (dbo.InputPlan_Save / dbo.Lot_Create)" },
   lots: { title: "LOT 추적 · 공정실적", subtitle: "LOT 상태, 공정실적 처리(Lot_Process_Run), 중지/해제" },
@@ -18,6 +19,7 @@ const VIEW_META = {
 };
 
 const TAB_LABELS = {
+  erd: "ERD",
   dashboard: "대시보드",
   plans: "투입계획",
   lots: "LOT 추적·실적",
@@ -35,7 +37,7 @@ const TAB_LABELS = {
 
 const TAB_FILTER_IDS = {
   lots: ["lot-factory-filter", "lot-line-filter", "lot-status-filter"],
-  machines: ["machine-factory-filter", "machine-status-filter"],
+  machines: ["machine-factory-filter", "machine-line-filter", "machine-status-filter"],
   inventory: ["inv-wh-filter"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
   bom: ["bom-mgmt-filter"],
@@ -50,6 +52,10 @@ let openTabs = [];
 let activeTabId = null;
 let tabSeqCounter = 1;
 let currentView = "dashboard";
+let erdData = null;
+let erdZoom = 1;
+let mermaidReady = false;
+let erdFieldsExpanded = false;
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -158,6 +164,7 @@ function renderTabBar() {
 function highlightSidebar(viewName) {
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.view === viewName);
+    if (btn.dataset.view) btn.setAttribute("aria-selected", btn.dataset.view === viewName ? "true" : "false");
   });
   document.querySelectorAll(".nav-group").forEach((group) => {
     const hasActive = Boolean(viewName && group.querySelector(`.nav-item[data-view="${viewName}"]`));
@@ -273,6 +280,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     await checkHealth();
     if (!currentView) return;
     if (currentView === "dashboard") await loadDashboard();
+    if (currentView === "erd") await loadErd();
     if (currentView === "plans") await loadPlans();
     if (currentView === "lots") await loadLots();
     if (currentView === "machines") await loadMachines();
@@ -296,6 +304,146 @@ async function refreshCurrentView(preferredFilters = {}) {
 }
 
 /* ---------- 1. 대시보드 ---------- */
+async function loadErd() {
+  const diagram = document.getElementById("erd-diagram");
+  const summary = document.getElementById("erd-summary");
+  const sourceNote = document.getElementById("erd-source-note");
+  try {
+    erdData = await api.getErd();
+    const declaredCount = erdData.relations.filter((relation) => relation.kind === "declared").length;
+    const inferredCount = erdData.relations.length - declaredCount;
+    const columnCount = erdData.tables.reduce((total, table) => total + table.columns.length, 0);
+    summary.textContent = erdData.tables.length + "개 테이블 · " + columnCount + "개 컬럼 · DB FK " + declaredCount + "개 · 추정 관계 " + inferredCount + "개";
+    sourceNote.classList.toggle("hidden", erdData.source === "database");
+    sourceNote.textContent = "데이터베이스에 연결할 수 없어 애플리케이션 모델 기준으로 표시합니다.";
+    await renderErdDiagram();
+  } catch (err) {
+    summary.textContent = "스키마 조회 실패";
+    sourceNote.classList.remove("hidden");
+    sourceNote.textContent = "ERD를 불러오지 못했습니다: " + err.message;
+    diagram.innerHTML = '<div class="empty-state">ERD를 표시할 수 없습니다.</div>';
+  }
+}
+
+function erdMermaidQuote(value) {
+  return '"' + String(value ?? "").replaceAll("\\", "\\\\").replaceAll('"', '\\"').replaceAll("\r", " ").replaceAll("\n", " ") + '"';
+}
+
+function setErdZoom(value) {
+  if (!Number.isFinite(value) || value <= 0) return;
+  const cssZoom = 1 / value;
+  if (!Number.isFinite(cssZoom) || cssZoom <= 0) return;
+  erdZoom = value;
+  document.getElementById("erd-diagram").style.zoom = String(cssZoom);
+  document.getElementById("btn-erd-zoom-reset").textContent = Math.round(cssZoom * 100) + "%";
+}
+
+async function renderErdDiagram() {
+  const diagram = document.getElementById("erd-diagram");
+  const sourceView = document.getElementById("erd-mermaid-source");
+  if (!erdData) return;
+  if (!window.mermaid) {
+    diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다. 네트워크 연결을 확인해 주세요.</div>';
+    return;
+  }
+  if (!mermaidReady) {
+    window.mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "strict",
+      theme: "base",
+      themeVariables: {
+        primaryColor: "#eff6ff",
+        primaryTextColor: "#0f172a",
+        primaryBorderColor: "#2563eb",
+        lineColor: "#64748b",
+        fontFamily: "Segoe UI, sans-serif",
+      },
+    });
+    mermaidReady = true;
+  }
+
+  const query = document.getElementById("erd-search").value.trim().toLowerCase();
+  const tableKey = (table) => table.schema + "." + table.name;
+  const matching = erdData.tables.filter((table) =>
+    (table.schema + "." + table.name + " " + table.columns.map((column) => column.name).join(" ")).toLowerCase().includes(query)
+  );
+  const visibleKeys = new Set(matching.map(tableKey));
+  if (query) {
+    erdData.relations.forEach((relation) => {
+      const fromKey = relation.from_schema + "." + relation.from_table;
+      const toKey = relation.to_schema + "." + relation.to_table;
+      if (visibleKeys.has(fromKey)) visibleKeys.add(toKey);
+      if (visibleKeys.has(toKey)) visibleKeys.add(fromKey);
+    });
+  }
+  const tables = erdData.tables.filter((table) => visibleKeys.has(tableKey(table)));
+  if (!tables.length) {
+    diagram.innerHTML = '<div class="empty-state">검색 조건에 맞는 테이블이 없습니다.</div>';
+    sourceView.textContent = "";
+    return;
+  }
+
+  const ids = new Map(tables.map((table, index) => [tableKey(table), "T" + index]));
+  const lines = ["erDiagram", "    direction TB"];
+  tables.forEach((table) => {
+    const tableId = ids.get(tableKey(table));
+    if (!erdFieldsExpanded) {
+      lines.push("    " + tableId + "[" + erdMermaidQuote(tableKey(table)) + "]");
+      return;
+    }
+    lines.push("    " + tableId + "[" + erdMermaidQuote(tableKey(table)) + "] {");
+    const foreignColumns = new Set(
+      erdData.relations
+        .filter((relation) => relation.from_schema === table.schema && relation.from_table === table.name)
+        .map((relation) => relation.from_column)
+    );
+    table.columns.forEach((column) => {
+      const type = String(column.type || "string").replace(/[^A-Za-z0-9_()[\]-]/g, "") || "string";
+      const name = String(column.name || "column").replace(/[^A-Za-z0-9_]/g, "_");
+      const keys = [
+        column.primary_key ? "PK" : "",
+        foreignColumns.has(column.name) ? "FK" : "",
+      ].filter(Boolean).join(", ");
+      const fieldLabel = name + (keys ? "_" + keys.replaceAll(", ", "_") : "");
+      lines.push("        " + fieldLabel + " " + type);
+    });
+    lines.push("    }");
+  });
+
+  const grouped = new Map();
+  erdData.relations.forEach((relation) => {
+    const fromKey = relation.from_schema + "." + relation.from_table;
+    const toKey = relation.to_schema + "." + relation.to_table;
+    if (!ids.has(fromKey) || !ids.has(toKey)) return;
+    const parentId = ids.get(toKey);
+    const childId = ids.get(fromKey);
+    const pair = parentId + ":" + childId;
+    if (!grouped.has(pair)) grouped.set(pair, { parentId, childId, labels: [] });
+    grouped.get(pair).labels.push(relation.from_column + (relation.kind === "inferred" ? " (추정)" : " (FK)"));
+  });
+  grouped.forEach(({ parentId, childId, labels }) => {
+    lines.push("    " + parentId + " ||--o{ " + childId + " : " + erdMermaidQuote([...new Set(labels)].join(", ")));
+  });
+
+  const source = lines.join("\n");
+  sourceView.textContent = source;
+  try {
+    const result = await window.mermaid.render("erd-render-" + Date.now(), source);
+    diagram.innerHTML = result.svg;
+    const svg = diagram.querySelector("svg");
+    if (svg) {
+      svg.removeAttribute("height");
+      svg.style.maxWidth = "none";
+      svg.style.height = "auto";
+    }
+    diagram.style.zoom = String(1 / erdZoom);
+    const relationshipCount = [...grouped.values()].length;
+    document.getElementById("erd-summary").textContent =
+      matching.length + "개 일치 테이블 · " + (tables.length - matching.length) + "개 연결 테이블 · 관계 " + relationshipCount + "개";
+  } catch (err) {
+    diagram.innerHTML = '<div class="empty-state">Mermaid 관계도를 그리지 못했습니다: ' + escapeHtml(err.message) + '</div>';
+  }
+}
 async function loadDashboard() {
   const data = await api.getDashboard();
   const kpi = data.kpi;
@@ -471,11 +619,18 @@ async function releaseLotAction(stopId, lotId) {
 async function loadMachines() {
   const fSel = document.getElementById("machine-factory-filter");
   if (fSel.options.length <= 1) {
-    const factories = await api.getFactories();
+    const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
     fSel.innerHTML = `<option value="">전체</option>` +
       factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)}</option>`).join("");
+    const lineSel = document.getElementById("machine-line-filter");
+    lineSel.innerHTML = `<option value="">전체</option>` +
+      lines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)} (${line.Line})</option>`).join("");
   }
-  const machines = await api.getMachines(fSel.value, document.getElementById("machine-status-filter").value);
+  const machines = await api.getMachines(
+    fSel.value,
+    document.getElementById("machine-status-filter").value,
+    document.getElementById("machine-line-filter").value,
+  );
   const grid = document.getElementById("machine-grid");
   grid.innerHTML = machines.length
     ? machines.map((m) => `
@@ -494,6 +649,24 @@ async function loadMachines() {
           </div>
         </article>`).join("")
     : `<div class="empty-state">표시할 설비가 없습니다.</div>`;
+}
+
+async function syncMachineLineOptions(factory = "") {
+  const lineSel = document.getElementById("machine-line-filter");
+  const previousLine = lineSel.value;
+  const lines = factory
+    ? (await api.getMachines(factory)).reduce((items, machine) => {
+      if (!items.some((line) => String(line.Line) === String(machine.Line))) {
+        items.push({ Line: machine.Line, Name: machine.LineName });
+      }
+      return items;
+    }, [])
+    : await api.getLines();
+  lineSel.innerHTML = `<option value="">전체</option>` +
+    lines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)} (${line.Line})</option>`).join("");
+  if (previousLine && Array.from(lineSel.options).some((option) => option.value === previousLine)) {
+    lineSel.value = previousLine;
+  }
 }
 
 async function releaseMachineAction(stopId, machineCode) {
@@ -2801,6 +2974,19 @@ function openMachineStopModal(machineCode, name) {
 
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
+  try {
+    const collapsedGroups = JSON.parse(localStorage.getItem("mes-sidebar-collapsed") || "[]");
+    if (Array.isArray(collapsedGroups)) {
+      document.querySelectorAll(".nav-group").forEach((group) => {
+        const collapsed = collapsedGroups.includes(group.dataset.group);
+        group.classList.toggle("collapsed", collapsed);
+        group.querySelector(".nav-group-toggle")?.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      });
+    }
+  } catch (_) {
+    // Navigation remains usable when browser storage is unavailable.
+  }
+
   document.getElementById("lc-factory").addEventListener("change", async () => {
     try {
       const lines = await api.getLines();
@@ -2816,6 +3002,12 @@ function bindEvents() {
       if (!group) return;
       const collapsed = group.classList.toggle("collapsed");
       toggle.setAttribute("aria-expanded", collapsed ? "false" : "true");
+      try {
+        const collapsedGroups = Array.from(document.querySelectorAll(".nav-group.collapsed"), (item) => item.dataset.group);
+        localStorage.setItem("mes-sidebar-collapsed", JSON.stringify(collapsedGroups));
+      } catch (_) {
+        // The expanded state still works for this session.
+      }
     });
   });
   document.querySelectorAll(".nav-item").forEach((btn) => btn.addEventListener("click", () => switchView(btn.dataset.view)));
@@ -2835,12 +3027,59 @@ function bindEvents() {
   document.getElementById("btn-close-all-tabs").addEventListener("click", closeAllTabs);
 
   document.getElementById("btn-refresh").addEventListener("click", () => refreshCurrentView());
+  document.getElementById("btn-erd-refresh").addEventListener("click", loadErd);
+  document.getElementById("erd-search").addEventListener("input", renderErdDiagram);
+  document.getElementById("btn-erd-zoom-out").addEventListener("click", () => setErdZoom(erdZoom * 1.1));
+  document.getElementById("btn-erd-zoom-reset").addEventListener("click", () => setErdZoom(1));
+  document.getElementById("btn-erd-zoom-in").addEventListener("click", () => setErdZoom(erdZoom / 1.1));
+  document.getElementById("btn-erd-fields-toggle").addEventListener("click", async (event) => {
+    erdFieldsExpanded = !erdFieldsExpanded;
+    event.currentTarget.textContent = erdFieldsExpanded ? "필드 접기" : "필드 펼치기";
+    event.currentTarget.setAttribute("aria-expanded", String(erdFieldsExpanded));
+    await renderErdDiagram();
+  });
+  document.getElementById("erd-diagram").addEventListener("wheel", (event) => {
+    event.preventDefault();
+    setErdZoom(erdZoom * Math.exp(event.deltaY * 0.001));
+  }, { passive: false });
+  const erdViewport = document.querySelector(".erd-diagram-viewport");
+  let pan = null;
+  erdViewport.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    pan = {
+      pointerId: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      left: erdViewport.scrollLeft,
+      top: erdViewport.scrollTop,
+    };
+    erdViewport.classList.add("is-panning");
+    erdViewport.setPointerCapture(event.pointerId);
+    event.preventDefault();
+  });
+  erdViewport.addEventListener("pointermove", (event) => {
+    if (!pan || pan.pointerId !== event.pointerId) return;
+    erdViewport.scrollLeft = pan.left - (event.clientX - pan.x);
+    erdViewport.scrollTop = pan.top - (event.clientY - pan.y);
+  });
+  const stopErdPan = (event) => {
+    if (!pan || pan.pointerId !== event.pointerId) return;
+    pan = null;
+    erdViewport.classList.remove("is-panning");
+    if (erdViewport.hasPointerCapture(event.pointerId)) erdViewport.releasePointerCapture(event.pointerId);
+  };
+  erdViewport.addEventListener("pointerup", stopErdPan);
+  erdViewport.addEventListener("pointercancel", stopErdPan);
   document.getElementById("btn-open-plan-modal").addEventListener("click", openPlanModal);
   document.getElementById("lot-factory-filter").addEventListener("change", loadLots);
   document.getElementById("lot-line-filter").addEventListener("change", loadLots);
   document.getElementById("lot-status-filter").addEventListener("change", loadLots);
   document.getElementById("btn-lot-search").addEventListener("click", loadLots);
-  document.getElementById("machine-factory-filter").addEventListener("change", loadMachines);
+  document.getElementById("machine-factory-filter").addEventListener("change", async (event) => {
+    await syncMachineLineOptions(event.target.value);
+    await loadMachines();
+  });
+  document.getElementById("machine-line-filter").addEventListener("change", loadMachines);
   document.getElementById("machine-status-filter").addEventListener("change", loadMachines);
 
   // 창고별 자재재고 / 자재이동 / 관리번호별 BOM 이벤트 바인딩

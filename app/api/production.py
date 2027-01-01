@@ -86,6 +86,7 @@ def list_process_results(
 @router.get("/machines")
 def list_machines(
     factory: Optional[int] = Query(None),
+    line: Optional[int] = Query(None),
     process: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
     limit: int = Query(120, ge=1, le=1000),
@@ -98,6 +99,8 @@ def list_machines(
     q = db.query(Machine)
     if factory is not None:
         q = q.filter(Machine.Factory == factory)
+    if line is not None:
+        q = q.filter(Machine.Line == line)
     if process is not None:
         q = q.filter(Machine.Process == process)
     if status:

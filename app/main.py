@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import dashboard, health, master, production, work_orders
+from app.api import dashboard, erd, health, master, production, work_orders
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
 from app.services.mes_service import seed_sqlite_demo_data
@@ -71,6 +71,7 @@ app.include_router(dashboard.router)
 app.include_router(master.router)
 app.include_router(work_orders.router)
 app.include_router(production.router)
+app.include_router(erd.router)
 
 # HTML5 정적 파일 서빙
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

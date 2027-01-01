@@ -253,6 +253,7 @@ async function _uploadExcel(url, label, file) {
 }
 
 const api = {
+  getErd: () => api.request("/api/erd"),
   async request(path, options = {}) {
     const method = (options.method || "GET").toUpperCase();
     const cleanPath = path.split("?")[0];
@@ -494,10 +495,11 @@ const api = {
     api.request("/api/spec-results", { method: "POST", body: JSON.stringify(body) }),
 
   // 설비
-  getMachines: (factory = "", status = "") => {
+  getMachines: (factory = "", status = "", line = "") => {
     const params = new URLSearchParams();
     if (factory) params.set("factory", factory);
     if (status) params.set("status", status);
+    if (line) params.set("line", line);
     const qs = params.toString();
     return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
   },
