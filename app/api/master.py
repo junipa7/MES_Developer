@@ -38,6 +38,8 @@ from app.schemas.mes_schemas import (
     FactorySaveRequest,
     LineBulkSaveRequest,
     LineSaveRequest,
+    MachineBulkSaveRequest,
+    MachineSaveRequest,
     ManagementBulkSaveRequest,
     ManagementSaveRequest,
     ManagementSpecBulkSaveRequest,
@@ -47,6 +49,7 @@ from app.schemas.mes_schemas import (
     MaterialInventoryBulkSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
+    MaterialReceiptRequest,
     ProcessBulkSaveRequest,
     ProcessSaveRequest,
     RoutingBulkSaveRequest,
@@ -1253,6 +1256,82 @@ def delete_warehouse(warehouse_code: str, db: Session = Depends(get_db)):
     return mes_service.delete_warehouse(db, warehouse_code=warehouse_code)
 
 
+# ---------- 설비 기준정보 (dbo.Machine) · 조회는 production.py의 GET /machines ----------
+@router.post("/machines/bulk")
+def save_machines_bulk(payload: MachineBulkSaveRequest, db: Session = Depends(get_db)):
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(payload.rows, start=1):
+        try:
+            mes_service.save_machine(db, row)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "Machine": row.Machine, "error": str(exc.detail)})
+        except Exception as exc:
+            db.rollback()  # DB 오류 후에도 다음 행을 계속 저장할 수 있게 한다.
+            errors.append({"row": idx, "Machine": row.Machine, "error": str(exc)})
+    return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
+
+
+_MACHINE_HEADER_MAP = {
+    "machine": "Machine", "설비": "Machine", "설비코드": "Machine",
+    "name": "Name", "설비명": "Name", "이름": "Name",
+    "factory": "Factory", "공장": "Factory", "공장코드": "Factory",
+    "line": "Line", "라인": "Line", "라인코드": "Line",
+    "process": "Process", "공정": "Process", "공정코드": "Process",
+    "cycletype": "CycleType", "주기유형": "CycleType",
+    "cycle": "Cycle", "주기": "Cycle",
+    "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
+}
+
+
+@router.get("/machines/excel-template")
+def download_machine_template():
+    headers = ["Machine", "Name", "Factory", "Line", "Process", "CycleType", "Cycle", "EventUser"]
+    sample = ["M9999", "샘플 설비", 1, 11, 30, "w", 1, "SYSTEM"]
+    return _build_excel_template("Machine", "machine_template", headers, sample)
+
+
+@router.post("/machines/excel-upload")
+async def upload_machine_excel(
+    file: UploadFile = File(...),
+    event_user: str = Query("SYSTEM"),
+    db: Session = Depends(get_db),
+):
+    parsed_rows = _parse_upload_rows(file.filename or "", await file.read(), _MACHINE_HEADER_MAP)
+    saved = 0
+    errors: list[dict] = []
+    for idx, row in enumerate(parsed_rows, start=2):
+        try:
+            missing = [key for key in ("Machine", "Name", "Factory", "Line", "Process", "CycleType", "Cycle")
+                       if not _cell_str(row, key)]
+            if missing:
+                raise HTTPException(status_code=400, detail=f"{idx}행 필수값이 없습니다: {', '.join(missing)}")
+            payload = MachineSaveRequest(
+                Machine=_cell_str(row, "Machine"),
+                Name=_cell_str(row, "Name"),
+                Factory=int(float(_cell_str(row, "Factory"))),
+                Line=int(float(_cell_str(row, "Line"))),
+                Process=int(float(_cell_str(row, "Process"))),
+                CycleType=_cell_str(row, "CycleType"),
+                Cycle=int(float(_cell_str(row, "Cycle"))),
+                EventUser=_cell_str(row, "EventUser", event_user) or event_user,
+            )
+            mes_service.save_machine(db, payload)
+            saved += 1
+        except HTTPException as exc:
+            errors.append({"row": idx, "data": row, "error": str(exc.detail)})
+        except Exception as exc:
+            db.rollback()
+            errors.append({"row": idx, "data": row, "error": str(exc)})
+    return {"ok": len(errors) == 0, "total": len(parsed_rows), "saved": saved, "failed": len(errors), "errors": errors}
+
+
+@router.delete("/machines/{machine_code}")
+def delete_machine(machine_code: str, db: Session = Depends(get_db)):
+    return mes_service.delete_machine(db, machine_code=machine_code)
+
+
 @router.get("/materials")
 def list_materials(db: Session = Depends(get_db)):
     return mes_service.list_materials(db)
@@ -1505,6 +1584,20 @@ def execute_material_moves(
     db: Session = Depends(get_db),
 ):
     return mes_service.execute_material_moves(db, payload)
+
+
+# ---------- 입고처리 (통합창고) ----------
+@router.get("/material-receipts/bom-materials")
+def get_receipt_materials(
+    management: str = Query(..., description="기종 (관리번호)"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_receipt_materials(db, management=management)
+
+
+@router.post("/material-receipts")
+def receive_materials(payload: MaterialReceiptRequest, db: Session = Depends(get_db)):
+    return mes_service.receive_materials(db, payload)
 
 
 @router.get("/material-moves")

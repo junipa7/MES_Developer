@@ -24,6 +24,7 @@ const DELETE_PATH_KEY_MAP = [
   [/^\/api\/managements\/([^/?#]+)/, "Management"],
   [/^\/api\/defects\/([^/?#]+)/, "Defect"],
   [/^\/api\/alarms\/([^/?#]+)/, "Alarm"],
+  [/^\/api\/machines\/(?!(?:bulk|stop|release|excel-upload)(?:[/?#]|$))([^/?#]+)/, "Machine"],
 ];
 
 function _extractCompositeDeleteKeys(path) {
@@ -325,7 +326,8 @@ const api = {
       throw new Error(detail);
     }
 
-    if (typeof appLogger !== "undefined") {
+    // quiet: 주기적 상태 갱신처럼 반복되는 조회는 정상 응답을 로그에 남기지 않는다.
+    if (typeof appLogger !== "undefined" && !options.quiet) {
       const isWrite = method !== "GET";
       const hasFailures = data && typeof data === "object" && typeof data.failed === "number" && data.failed > 0;
       const isDbDown = cleanPath === "/api/health" && data?.database?.connected === false;
@@ -340,6 +342,10 @@ const api = {
     return data;
   },
 
+  getAutoProduction: (quiet = false) => api.request("/api/auto-production", { quiet }),
+  startAutoProduction: (body) =>
+    api.request("/api/auto-production/start", { method: "POST", body: JSON.stringify(body) }),
+  stopAutoProduction: () => api.request("/api/auto-production/stop", { method: "POST" }),
   getHealth: () => api.request("/api/health"),
   getDashboard: () => api.request("/api/dashboard"),
 
@@ -515,6 +521,10 @@ const api = {
   },
   executeMaterialMoves: (body) =>
     api.request("/api/material-moves/execute", { method: "POST", body: JSON.stringify(body) }),
+  getReceiptMaterials: (management) =>
+    api.request(`/api/material-receipts/bom-materials?management=${encodeURIComponent(management)}`),
+  receiveMaterials: (body) =>
+    api.request("/api/material-receipts", { method: "POST", body: JSON.stringify(body) }),
   getMaterialMoves: (limit = 50) => api.request(`/api/material-moves?limit=${limit}`),
 
   // 투입계획 / LOT
@@ -544,13 +554,14 @@ const api = {
     if (lot) params.set("lot", lot);
     return api.request(`/api/process-results?${params.toString()}`);
   },
-  getDefectRates: ({ startDate = "", endDate = "", factory = "", line = "", process = "" } = {}) => {
+  getDefectRates: ({ startDate = "", endDate = "", factory = "", line = "", process = "", management = "" } = {}) => {
     const params = new URLSearchParams();
     if (startDate) params.set("start_date", startDate);
     if (endDate) params.set("end_date", endDate);
     if (factory) params.set("factory", String(factory));
     if (line) params.set("line", String(line));
     if (process) params.set("process", String(process));
+    if (management) params.set("management", management);
     const qs = params.toString();
     return api.request(`/api/defect-rates${qs ? `?${qs}` : ""}`);
   },
@@ -587,14 +598,36 @@ const api = {
     api.request("/api/spec-results", { method: "POST", body: JSON.stringify(body) }),
 
   // 설비
-  getMachines: (factory = "", status = "", line = "", process = "") => {
+  getMachines: (factory = "", status = "", line = "", process = "", limit = "") => {
     const params = new URLSearchParams();
     if (factory) params.set("factory", factory);
     if (status) params.set("status", status);
     if (line) params.set("line", line);
     if (process) params.set("process", process);
+    if (limit) params.set("limit", limit);
     const qs = params.toString();
     return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
+  },
+  saveMachinesBulk: (rows) =>
+    api.request("/api/machines/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteMachine: (machine) =>
+    api.request(`/api/machines/${encodeURIComponent(machine)}`, { method: "DELETE" }),
+  uploadMachineExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/machines/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD MACHINE",
+      file
+    ),
+  getMachineStops: ({ startDate = "", endDate = "", factory = "", line = "", process = "", machine = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (startDate) params.set("start_date", startDate);
+    if (endDate) params.set("end_date", endDate);
+    if (factory) params.set("factory", factory);
+    if (line) params.set("line", line);
+    if (process) params.set("process", process);
+    if (machine) params.set("machine", machine);
+    const qs = params.toString();
+    return api.request(`/api/machine-stops${qs ? `?${qs}` : ""}`);
   },
   stopMachine: (body) =>
     api.request("/api/machines/stop", { method: "POST", body: JSON.stringify(body) }),

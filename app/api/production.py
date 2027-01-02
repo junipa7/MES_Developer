@@ -1,4 +1,5 @@
 """공정실적(ProcessResult), 검사실적(SpecResult), 설비(Machine) 관리 API."""
+from datetime import date
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -59,6 +60,7 @@ def read_defect_rates(
     factory: Optional[int] = Query(None),
     line: Optional[int] = Query(None),
     process: Optional[int] = Query(None),
+    management: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     return mes_service.get_defect_rates(
@@ -68,6 +70,7 @@ def read_defect_rates(
         factory=factory,
         line=line,
         process=process,
+        management=management,
     )
 
 
@@ -108,7 +111,7 @@ def list_machines(
     line: Optional[int] = Query(None),
     process: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
-    limit: int = Query(120, ge=1, le=1000),
+    limit: int = Query(120, ge=1, le=10000),
     db: Session = Depends(get_db),
 ):
     factories = {f.Factory: f.Name for f in db.query(Factory).all()}
@@ -135,9 +138,12 @@ def list_machines(
             "LineName": lines.get(m.Line, f"라인 {m.Line}"),
             "Process": m.Process,
             "ProcessName": procs.get(m.Process, str(m.Process)),
+            "CycleType": m.CycleType,
+            "Cycle": m.Cycle,
             "Status": m.Status,
             "StopID": m.StopID,
             "EventTime": m.EventTime.isoformat() if m.EventTime else None,
+            "EventUser": m.EventUser,
         }
         for m in rows
     ]
@@ -151,6 +157,27 @@ def stop_machine(payload: MachineStopRequest, db: Session = Depends(get_db)):
 @router.post("/machines/release")
 def release_machine(payload: MachineReleaseRequest, db: Session = Depends(get_db)):
     return mes_service.release_machine(db, payload)
+
+
+@router.get("/machine-stops")
+def read_machine_stops(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    factory: Optional[int] = Query(None),
+    line: Optional[int] = Query(None),
+    process: Optional[int] = Query(None),
+    machine: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_machine_stops(
+        db,
+        start_date=start_date,
+        end_date=end_date,
+        factory=factory,
+        line=line,
+        process=process,
+        machine=machine,
+    )
 
 
 @router.get("/machines/{machine_code}/stops")

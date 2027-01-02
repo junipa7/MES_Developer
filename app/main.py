@@ -7,9 +7,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import dashboard, erd, health, master, production, work_orders
+from app.api import dashboard, erd, health, master, production, system, work_orders
 from app.core.config import settings
 from app.core.database import Base, SessionLocal, engine
+from app.services.auto_production import auto_production
 from app.services.mes_service import seed_sqlite_demo_data
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -25,6 +26,7 @@ async def lifespan(_app: FastAPI):
         with SessionLocal() as db:
             seed_sqlite_demo_data(db)
     yield
+    auto_production.stop(wait=True)
 
 
 app = FastAPI(
@@ -72,6 +74,7 @@ app.include_router(master.router)
 app.include_router(work_orders.router)
 app.include_router(production.router)
 app.include_router(erd.router)
+app.include_router(system.router)
 
 # HTML5 정적 파일 서빙
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")

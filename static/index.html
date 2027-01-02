@@ -5,21 +5,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-8" />
+  <script>
+    // 첫 화면이 그려지기 전에 저장된 테마를 적용해 깜빡임을 막는다.
+    try { if (localStorage.getItem("mes-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) { }
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css?v=20270103-1" />
 </head>
 
 <body>
   <div class="app-shell">
-    <!-- 좌측 사이드바 -->
-    <aside class="sidebar">
+    <!-- 애플리케이션 헤더 -->
+    <header class="app-header">
+      <button type="button" id="btn-sidebar-toggle" class="icon-btn" aria-controls="sidebar" aria-expanded="true"
+        aria-label="메뉴 숨기기" title="메뉴 숨기기">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
+      </button>
       <div class="brand">
-        <div class="brand-mark">M</div>
-        <div class="brand-text">
-          <strong>MESDB Core</strong>
-          <span>HTML5 · Python · MSSQL</span>
-        </div>
+        <strong>MESDB Core</strong>
+        <span>HTML5 · Python · MSSQL</span>
       </div>
+      <a href="https://github.com/junipa7/MES_Developer" target="_blank" rel="noopener"
+        class="btn btn-secondary btn-sm btn-link">Source Download</a>
+      <div class="app-header-actions">
+        <span id="clock" class="clock"></span>
+        <button type="button" id="btn-theme-toggle" class="icon-btn" aria-label="다크 테마로 전환" title="다크 테마로 전환">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd"
+              d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2v12a6 6 0 0 0 0-12z" /></svg>
+        </button>
+      </div>
+    </header>
 
+    <!-- 좌측 사이드바 -->
+    <aside id="sidebar" class="sidebar">
       <nav class="nav-list" aria-label="주요 메뉴" role="tree">
         <div class="nav-group" data-group="status">
           <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-status"
@@ -131,6 +148,9 @@
             <span class="nav-chevron">▾</span>
           </button>
           <div class="nav-sublist" id="nav-children-quality" role="group">
+            <button class="nav-item nav-sub-item" data-view="defect-rates">
+              <span class="nav-dot"></span>불량율 조회
+            </button>
             <div class="nav-group nav-group-nested" data-group="quality-master">
               <button type="button" class="nav-group-toggle" aria-expanded="true"
                 aria-controls="nav-children-quality-master" role="treeitem">
@@ -160,6 +180,21 @@
             <button class="nav-item nav-sub-item" data-view="machines">
               <span class="nav-dot"></span>설비 모니터링 (Machine)
             </button>
+            <button class="nav-item nav-sub-item" data-view="machine-stops">
+              <span class="nav-dot"></span>설비 중지 조회 (MachineStop)
+            </button>
+            <div class="nav-group nav-group-nested" data-group="equipment-master">
+              <button type="button" class="nav-group-toggle" aria-expanded="true"
+                aria-controls="nav-children-equipment-master" role="treeitem">
+                <span class="nav-group-label">기준정보</span>
+                <span class="nav-chevron">▾</span>
+              </button>
+              <div class="nav-sublist" id="nav-children-equipment-master" role="group">
+                <button class="nav-item nav-sub-item" data-view="machine-master">
+                  <span class="nav-dot"></span>설비 관리 (Machine)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -173,6 +208,9 @@
           <div class="nav-sublist" id="nav-children-material" role="group">
             <button class="nav-item nav-sub-item" data-view="inventory">
               <span class="nav-dot"></span>창고별 자재재고 (Inventory)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="material-receipt">
+              <span class="nav-dot"></span>입고처리
             </button>
             <button class="nav-item nav-sub-item" data-view="material-move">
               <span class="nav-dot"></span>자재이동 (MaterialMove)
@@ -197,6 +235,20 @@
             </div>
           </div>
         </div>
+
+        <!-- 대그룹: 시스템 -->
+        <div class="nav-group" data-group="system">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-system"
+            role="treeitem">
+            <span class="nav-group-label">시스템</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist" id="nav-children-system" role="group">
+            <button class="nav-item nav-sub-item" data-view="auto-production">
+              <span class="nav-dot"></span>자동 생산 처리
+            </button>
+          </div>
+        </div>
       </nav>
 
       <div class="sidebar-footer">
@@ -216,17 +268,6 @@
 
     <!-- 메인 영역 -->
     <div class="main-area">
-      <header class="topbar">
-        <div>
-          <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
-              가동 현황 요약)</span></h1>
-        </div>
-        <div class="topbar-actions">
-          <span id="clock" class="clock"></span>
-          <button id="btn-refresh" class="btn btn-secondary">새로고침</button>
-        </div>
-      </header>
-
       <!-- 멀티 탭 바 (최대 20개) -->
       <div id="tab-bar" class="tab-bar" aria-label="열린 화면 탭">
         <div id="tab-list" class="tab-list" role="tablist"></div>
@@ -235,6 +276,12 @@
           <button type="button" id="btn-close-all-tabs" class="btn-tab-action" title="모든 탭 닫기">모두 닫기</button>
         </div>
       </div>
+
+      <header class="content-header">
+        <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
+            가동 현황 요약)</span></h1>
+        <button id="btn-refresh" class="btn btn-secondary">새로고침</button>
+      </header>
 
       <main class="content">
         <div id="no-tabs-state" class="no-tabs-state hidden">
@@ -315,7 +362,7 @@
             <article class="panel">
               <div class="panel-header">
                 <h2>기종별 일별 투입량</h2>
-                <span class="sheet-hint">최근 14일 · LOT 투입 기준</span>
+                <span class="sheet-hint">최근 14일 · 최근 일자순 · LOT 투입 기준</span>
               </div>
               <div id="daily-input-chart" class="daily-input-chart">
                 <div class="empty-state">투입 데이터가 없습니다.</div>
@@ -325,7 +372,7 @@
             <article class="panel">
               <div class="panel-header">
                 <h2>공정별 일별 생산실적</h2>
-                <span class="sheet-hint">최근 14일 · 양품 + 불량</span>
+                <span class="sheet-hint">최근 14일 · 최근 일자순 · 양품 + 불량</span>
               </div>
               <div id="daily-process-chart" class="daily-input-chart">
                 <div class="empty-state">공정실적 데이터가 없습니다.</div>
@@ -480,6 +527,86 @@
 
         </section>
 
+        <!-- 품질: 불량율 조회 -->
+        <section id="view-defect-rates" class="view">
+          <form id="dr-form" class="toolbar">
+            <div class="filter-group">
+              <label for="dr-start">기간</label>
+              <input type="date" id="dr-start" />
+              <span>~</span>
+              <input type="date" id="dr-end" aria-label="종료일" />
+              <div class="dr-preset-group">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="1">오늘</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="7">7일</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="30">30일</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <label for="dr-factory">공장</label>
+              <select id="dr-factory"><option value="">전체</option></select>
+              <label for="dr-line">라인</label>
+              <select id="dr-line"><option value="">전체</option></select>
+              <label for="dr-process">공정</label>
+              <select id="dr-process"><option value="">전체</option></select>
+              <label for="dr-management">관리번호</label>
+              <select id="dr-management"><option value="">전체</option></select>
+              <button type="submit" class="btn btn-primary">조회</button>
+            </div>
+          </form>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">투입수</div>
+              <div class="kpi-value" id="dr-kpi-input">-</div>
+              <div class="kpi-meta" id="dr-kpi-meta">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">양품수</div>
+              <div class="kpi-value success" id="dr-kpi-good">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">불량수</div>
+              <div class="kpi-value danger" id="dr-kpi-defect">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">불량율</div>
+              <div class="kpi-value danger" id="dr-kpi-rate">-</div>
+              <div class="kpi-meta">불량수 ÷ 투입수</div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2 id="dr-title">공정별 불량율</h2>
+              <div class="dr-preset-group" role="group" aria-label="집계 기준">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="process">공정별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="factory">공장별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="line">라인별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn"
+                  data-dr-group="management">관리번호별</button>
+              </div>
+            </div>
+            <p class="sheet-hint" style="margin-bottom: 12px;">완료 실적 기준이며, 한 LOT가 여러 공정을 거치면 공정마다 투입수에 합산됩니다.</p>
+            <div id="dr-chart" class="dr-chart-area"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th id="dr-group-head">공정</th>
+                    <th class="dr-num">LOT 수</th>
+                    <th class="dr-num">투입수</th>
+                    <th class="dr-num">양품수</th>
+                    <th class="dr-num">불량수</th>
+                    <th class="dr-num">불량율</th>
+                  </tr>
+                </thead>
+                <tbody id="dr-tbody"></tbody>
+                <tfoot id="dr-tfoot"></tfoot>
+              </table>
+            </div>
+          </article>
+        </section>
+
         <section id="view-process-results" class="view">
           <div class="toolbar">
             <div class="filter-group"><span>최근 공정 완료 실적 (dbo.ProcessResult)</span></div>
@@ -532,6 +659,212 @@
           <div id="machine-grid" class="eqp-grid"></div>
         </section>
 
+        <!-- 시스템: 자동 생산 처리 -->
+        <section id="view-auto-production" class="view">
+          <form id="ap-form" class="toolbar">
+            <div class="filter-group">
+              <label for="ap-min">시작 ~ 완료(분)</label>
+              <input type="number" id="ap-min" min="0.1" max="1440" step="0.1" value="2" required class="ap-number"
+                aria-label="시작~완료 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-max" min="0.1" max="1440" step="0.1" value="5" required class="ap-number"
+                aria-label="시작~완료 최대(분)" />
+              <label for="ap-defect">불량율(%)</label>
+              <input type="number" id="ap-defect" min="0" max="100" step="0.1" value="2" required class="ap-number"
+                aria-label="불량율(%)" />
+              <button type="submit" id="btn-ap-start" class="btn btn-primary">시작</button>
+              <button type="button" id="btn-ap-stop" class="btn btn-danger" disabled>중지</button>
+            </div>
+            <div class="filter-group">
+              <label><input type="checkbox" id="ap-fail-enabled" checked /> 설비 고장 발생</label>
+              <label for="ap-fail-min">고장 간격(분)</label>
+              <input type="number" id="ap-fail-min" min="0.1" max="1440" step="0.1" value="10" required class="ap-number"
+                aria-label="고장 간격 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-fail-max" min="0.1" max="1440" step="0.1" value="30" required class="ap-number"
+                aria-label="고장 간격 최대(분)" />
+              <label for="ap-repair-min">복구 시간(분)</label>
+              <input type="number" id="ap-repair-min" min="0.1" max="1440" step="0.1" value="3" required class="ap-number"
+                aria-label="복구 시간 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-repair-max" min="0.1" max="1440" step="0.1" value="10" required class="ap-number"
+                aria-label="복구 시간 최대(분)" />
+            </div>
+          </form>
+          <div id="ap-error" class="erd-source-note hidden"></div>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">자동 처리 상태</div>
+              <div class="kpi-value kpi-value-text" id="ap-kpi-state">-</div>
+              <div class="kpi-meta" id="ap-kpi-setting">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">대상 LOT</div>
+              <div class="kpi-value" id="ap-kpi-targets">-</div>
+              <div class="kpi-meta">생성·진행 상태</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">처리한 실적</div>
+              <div class="kpi-value" id="ap-kpi-processed">-</div>
+              <div class="kpi-meta" id="ap-kpi-defect">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">생산 완료 LOT</div>
+              <div class="kpi-value" id="ap-kpi-completed">-</div>
+              <div class="kpi-meta">시작 이후 누계</div>
+            </article>
+          </div>
+
+          <article class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <h2>처리 대상 LOT</h2>
+              <span class="sheet-hint">검사는 기준값을 그대로 입력해 합격(OK)으로, 불량은 불량코드가 등록된 공정에만 입력하며 작업자는 AUTO로 저장됩니다.</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>LOT</th>
+                    <th>관리번호</th>
+                    <th class="dr-num">수량</th>
+                    <th>다음 작업</th>
+                    <th>설비</th>
+                    <th>상태</th>
+                    <th>직전 실적</th>
+                    <th>처리 예정</th>
+                    <th class="dr-num">남은 시간</th>
+                    <th>비고</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-target-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <h2>고장 중인 설비</h2>
+              <span class="sheet-hint" id="ap-failure-hint"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>설비</th>
+                    <th>고장 사유</th>
+                    <th>고장 발생</th>
+                    <th>해제 예정</th>
+                    <th class="dr-num">남은 시간</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-failure-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>자동 처리 이력</h2>
+              <span class="sheet-hint">최근 100건 (서버를 다시 시작하면 초기화)</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>처리시각</th>
+                    <th>LOT</th>
+                    <th>Seq</th>
+                    <th>공정 (작업)</th>
+                    <th>설비</th>
+                    <th class="dr-num">소요시간</th>
+                    <th class="dr-num">불량</th>
+                    <th>결과</th>
+                    <th>비고</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-history-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 설비: 설비 중지 조회 -->
+        <section id="view-machine-stops" class="view">
+          <form id="mst-form" class="toolbar">
+            <div class="filter-group">
+              <label for="mst-start">기간</label>
+              <input type="date" id="mst-start" />
+              <span>~</span>
+              <input type="date" id="mst-end" aria-label="종료일" />
+              <div class="dr-preset-group">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="1">오늘</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="7">7일</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="30">30일</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <label for="mst-factory">공장</label>
+              <select id="mst-factory"><option value="">전체</option></select>
+              <label for="mst-line">라인</label>
+              <select id="mst-line"><option value="">전체</option></select>
+              <label for="mst-process">공정</label>
+              <select id="mst-process"><option value="">전체</option></select>
+              <label for="mst-machine">설비</label>
+              <select id="mst-machine"><option value="">전체</option></select>
+              <button type="submit" class="btn btn-primary">조회</button>
+            </div>
+          </form>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">중지 건수</div>
+              <div class="kpi-value" id="mst-kpi-count">-</div>
+              <div class="kpi-meta" id="mst-kpi-machines">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">미해제 (중지 중)</div>
+              <div class="kpi-value danger" id="mst-kpi-ongoing">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">총 중지시간</div>
+              <div class="kpi-value kpi-value-text" id="mst-kpi-total">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">평균 중지시간</div>
+              <div class="kpi-value kpi-value-text" id="mst-kpi-avg">-</div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>설비 중지 이력 (dbo.MachineStop)</h2>
+              <span class="sheet-hint" id="mst-now"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>상태</th>
+                    <th>설비</th>
+                    <th>공장 / 라인</th>
+                    <th>공정</th>
+                    <th>중지코드</th>
+                    <th>중지사유</th>
+                    <th class="dr-num">중지시간</th>
+                    <th>중지일시</th>
+                    <th>중지작업자</th>
+                    <th>해제일시</th>
+                    <th>해제사유</th>
+                    <th>해제작업자</th>
+                  </tr>
+                </thead>
+                <tbody id="mst-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
         <!-- 5-1. 창고별 자재재고 (dbo.MaterialInventory Spreadsheet) -->
         <section id="view-inventory" class="view">
           <div class="toolbar">
@@ -563,13 +896,13 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="inv-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="min-width: 150px;">창고 (WhereHouse)</th>
-                    <th style="min-width: 180px;">자재코드 (Material)</th>
-                    <th style="width: 110px;">상태 (Status)</th>
-                    <th style="width: 110px;">수량 (Qty)</th>
-                    <th style="width: 120px;">작업자</th>
-                    <th style="width: 150px;">수정일시</th>
-                    <th style="width: 90px;">행 상태</th>
+                    <th data-sort="WhereHouse" style="min-width: 150px;">창고 (WhereHouse)</th>
+                    <th data-sort="Material" style="min-width: 180px;">자재코드 (Material)</th>
+                    <th data-sort="Status" style="width: 110px;">상태 (Status)</th>
+                    <th data-sort="Qty" style="width: 110px;">수량 (Qty)</th>
+                    <th data-sort="EventUser" style="width: 120px;">작업자</th>
+                    <th data-sort="EventTime" style="width: 150px;">수정일시</th>
+                    <th data-sort="_state" style="width: 90px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="inv-sheet-tbody"></tbody>
@@ -606,12 +939,12 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="material-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 160px;">자재코드 (Material)</th>
-                    <th style="min-width: 220px;">자재명 (Name)</th>
-                    <th style="width: 180px;">자재유형 (Type)</th>
-                    <th style="width: 140px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="Material" style="width: 160px;">자재코드 (Material)</th>
+                    <th data-sort="Name" style="min-width: 220px;">자재명 (Name)</th>
+                    <th data-sort="Type" style="width: 180px;">자재유형 (Type)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="material-sheet-tbody"></tbody>
@@ -647,17 +980,121 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="warehouse-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 160px;">창고코드 (WhereHouse)</th>
-                    <th style="min-width: 210px;">창고명 (Name)</th>
-                    <th style="width: 170px;">유형 (Type)</th>
-                    <th style="width: 160px;">공장 (Factory)</th>
-                    <th style="width: 160px;">라인 (Line)</th>
-                    <th style="width: 140px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="WhereHouse" style="width: 160px;">창고코드 (WhereHouse)</th>
+                    <th data-sort="Name" style="min-width: 210px;">창고명 (Name)</th>
+                    <th data-sort="Type" style="width: 170px;">유형 (Type)</th>
+                    <th data-sort="Factory" style="width: 160px;">공장 (Factory)</th>
+                    <th data-sort="Line" style="width: 160px;">라인 (Line)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="warehouse-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 설비 기준정보 (dbo.Machine Spreadsheet) -->
+        <section id="view-machine-master" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="mcm-factory">공장</label>
+              <select id="mcm-factory"><option value="">전체</option></select>
+              <label for="mcm-line">라인</label>
+              <select id="mcm-line"><option value="">전체</option></select>
+              <label for="mcm-process">공정</label>
+              <select id="mcm-process"><option value="">전체</option></select>
+              <button id="btn-machine-master-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-machine-master-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-machine-master-save" class="btn btn-success">저장</button>
+              <button id="btn-machine-master-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-machine-master-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/machines/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="machine-master-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Machine 스프레드시트 <span id="machine-master-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 · 상태는 실적 처리와 설비 중지/해제에서 변경됩니다</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="machine-master-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="machine-master-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th data-sort="Machine" style="width: 140px;">설비코드 (Machine)</th>
+                    <th data-sort="Name" style="min-width: 170px;">설비명 (Name)</th>
+                    <th data-sort="Factory" style="min-width: 150px;">공장 (Factory)</th>
+                    <th data-sort="Line" style="min-width: 170px;">라인 (Line)</th>
+                    <th data-sort="Process" style="min-width: 160px;">공정 (Process)</th>
+                    <th data-sort="CycleType" style="width: 120px;">주기유형 (CycleType)</th>
+                    <th data-sort="Cycle" style="width: 100px;">주기 (Cycle)</th>
+                    <th data-sort="Status" style="width: 90px;">상태 (Status)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="machine-master-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 입고처리 (통합창고) -->
+        <section id="view-material-receipt" class="view">
+          <div class="toolbar" style="flex-wrap: wrap;">
+            <div class="filter-group" style="flex-wrap: wrap;">
+              <span>입고 창고 <strong id="mr-warehouse">-</strong></span>
+              <label for="mr-mgmt">기종</label>
+              <select id="mr-mgmt"></select>
+              <label for="mr-sets">수량(대)</label>
+              <input id="mr-sets" type="number" min="0" step="1" placeholder="생산 수량" style="width: 110px;" />
+              <label for="mr-mode">입고 방식</label>
+              <select id="mr-mode">
+                <option value="차이">재고와의 차이만 입고</option>
+                <option value="전체">전체 수량 입고</option>
+              </select>
+              <button type="button" id="btn-mr-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <label for="mr-user" style="font-size:12px;font-weight:600;color:var(--muted);">작업자</label>
+              <input id="mr-user" type="text" maxlength="50" value="SYSTEM" style="width:96px;" />
+              <button type="button" id="btn-mr-save" class="btn btn-success">저장</button>
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>BOM 자재별 입고 수량 <span id="mr-row-count" class="count-pill">0건</span></h2>
+              <div class="sheet-actions">
+                <span class="sheet-hint">원자재(ROH)만 표시 · 필요 수량 = BOM 소요량 × 수량이며 자재별로 직접 수정할 수 있습니다</span>
+                <button type="button" class="btn btn-secondary btn-xs" data-goto="material-move-history">이동 이력</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="mr-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-num">#</th>
+                    <th data-sort="Material" style="min-width: 130px;">자재코드</th>
+                    <th data-sort="MaterialName" style="min-width: 180px;">자재명</th>
+                    <th data-sort="Processes" style="min-width: 150px;">투입공정</th>
+                    <th data-sort="BomQty" style="width: 110px;">BOM 소요량</th>
+                    <th data-sort="StockQty" style="width: 120px;">현재 재고</th>
+                    <th data-sort="RequiredQty" style="width: 140px;">필요 수량 (입력)</th>
+                    <th data-sort="_receipt" style="width: 120px;">입고 수량</th>
+                    <th data-sort="_after" style="width: 120px;">입고 후 재고</th>
+                  </tr>
+                </thead>
+                <tbody id="mr-sheet-tbody"></tbody>
               </table>
             </div>
           </article>
@@ -699,15 +1136,15 @@
                 <thead>
                   <tr>
                     <th class="col-num">#</th>
-                    <th style="width: 60px;">Level</th>
-                    <th style="min-width: 120px;">자재코드</th>
-                    <th style="min-width: 160px;">자재명</th>
-                    <th style="width: 82px;">자재종류</th>
-                    <th style="min-width: 120px;">투입공정</th>
-                    <th style="width: 85px;">BOM 소요량</th>
-                    <th style="width: 100px;">이동전 재고</th>
-                    <th style="width: 100px;">이동후 재고</th>
-                    <th style="width: 120px;">이동 수량 (입력)</th>
+                    <th data-sort="Level" style="width: 60px;">Level</th>
+                    <th data-sort="Material" style="min-width: 120px;">자재코드</th>
+                    <th data-sort="MaterialName" style="min-width: 160px;">자재명</th>
+                    <th data-sort="MaterialType" style="width: 82px;">자재종류</th>
+                    <th data-sort="ProcessName" style="min-width: 120px;">투입공정</th>
+                    <th data-sort="BomQty" style="width: 85px;">BOM 소요량</th>
+                    <th data-sort="FromQty" style="width: 100px;">이동전 재고</th>
+                    <th data-sort="ToQty" style="width: 100px;">이동후 재고</th>
+                    <th data-sort="MoveQty" style="width: 120px;">이동 수량 (입력)</th>
                   </tr>
                 </thead>
                 <tbody id="mm-sheet-tbody"></tbody>
@@ -784,18 +1221,18 @@
                     <tr>
                       <th class="col-check"><input type="checkbox" id="mspec-check-all" title="전체 선택" /></th>
                       <th class="col-num">#</th>
-                      <th style="min-width: 105px;">기종</th>
-                      <th style="width: 68px;">공정</th>
-                      <th style="min-width: 115px;">공정명</th>
-                      <th style="width: 62px;">사양</th>
-                      <th style="min-width: 120px;">사양명</th>
-                      <th style="width: 58px;">Type</th>
-                      <th class="mspec-edit-th" style="min-width: 110px;">지정값</th>
-                      <th class="mspec-edit-th" style="width: 88px;">최소값</th>
-                      <th class="mspec-edit-th" style="width: 88px;">최대값</th>
-                      <th style="width: 105px;">수정일시</th>
-                      <th style="width: 90px;">수정자</th>
-                      <th style="width: 72px;">상태</th>
+                      <th data-sort="Management" style="min-width: 105px;">기종</th>
+                      <th data-sort="Process" style="width: 68px;">공정</th>
+                      <th data-sort="ProcName" style="min-width: 115px;">공정명</th>
+                      <th data-sort="Spec" style="width: 62px;">사양</th>
+                      <th data-sort="SpecName" style="min-width: 120px;">사양명</th>
+                      <th data-sort="SpecType" style="width: 58px;">Type</th>
+                      <th data-sort="Value" class="mspec-edit-th" style="min-width: 110px;">지정값</th>
+                      <th data-sort="Min" class="mspec-edit-th" style="width: 88px;">최소값</th>
+                      <th data-sort="Max" class="mspec-edit-th" style="width: 88px;">최대값</th>
+                      <th data-sort="EventTime" style="width: 105px;">수정일시</th>
+                      <th data-sort="EventUser" style="width: 90px;">수정자</th>
+                      <th data-sort="_state" style="width: 72px;">상태</th>
                     </tr>
                   </thead>
                   <tbody id="mspec-sheet-tbody"></tbody>
@@ -832,13 +1269,13 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="spec-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 100px;">사양코드 (Spec)</th>
-                    <th style="min-width: 200px;">사양명 (Name)</th>
-                    <th style="width: 130px;">형식 (Type)</th>
-                    <th style="min-width: 220px;">선택값 (COMBO)</th>
-                    <th style="width: 140px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="Spec" style="width: 100px;">사양코드 (Spec)</th>
+                    <th data-sort="Name" style="min-width: 200px;">사양명 (Name)</th>
+                    <th data-sort="Type" style="width: 130px;">형식 (Type)</th>
+                    <th data-sort="COMBO" style="min-width: 220px;">선택값 (COMBO)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="spec-sheet-tbody"></tbody>
@@ -892,15 +1329,15 @@
                     <tr>
                       <th class="col-check"><input type="checkbox" id="bom-check-all" title="전체 선택" /></th>
                       <th class="col-num">#</th>
-                      <th style="min-width: 270px;">BOM 구조 (Tree · Material)</th>
-                      <th style="width: 90px;">자재종류</th>
-                      <th style="width: 66px;">Level</th>
-                      <th style="min-width: 115px;">상위코드 (Parents)</th>
-                      <th style="min-width: 140px;">투입공정 (Process)</th>
-                      <th style="width: 78px;">소요량</th>
-                      <th style="width: 95px;">작업자</th>
-                      <th style="width: 105px;">수정일시</th>
-                      <th style="width: 78px;">행 상태</th>
+                      <th data-sort="Material" style="min-width: 270px;">BOM 구조 (Tree · Material)</th>
+                      <th data-sort="MaterialType" style="width: 90px;">자재종류</th>
+                      <th data-sort="Level" style="width: 66px;">Level</th>
+                      <th data-sort="Parents" style="min-width: 115px;">상위코드 (Parents)</th>
+                      <th data-sort="Process" style="min-width: 140px;">투입공정 (Process)</th>
+                      <th data-sort="Qty" style="width: 78px;">소요량</th>
+                      <th data-sort="EventUser" style="width: 95px;">작업자</th>
+                      <th data-sort="EventTime" style="width: 105px;">수정일시</th>
+                      <th data-sort="_state" style="width: 78px;">행 상태</th>
                     </tr>
                   </thead>
                   <tbody id="bom-sheet-tbody"></tbody>
@@ -948,11 +1385,11 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="factory-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 140px;">공장코드 (Factory)</th>
-                    <th style="min-width: 240px;">공장명 (Name)</th>
-                    <th style="width: 140px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 110px;">행 상태</th>
+                    <th data-sort="Factory" style="width: 140px;">공장코드 (Factory)</th>
+                    <th data-sort="Name" style="min-width: 240px;">공장명 (Name)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 110px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="factory-sheet-tbody"></tbody>
@@ -988,12 +1425,12 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="line-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 140px;">라인코드 (Line)</th>
-                    <th style="width: 170px;">공장 (Factory)</th>
-                    <th style="min-width: 240px;">라인명 (Name)</th>
-                    <th style="width: 140px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 110px;">행 상태</th>
+                    <th data-sort="Line" style="width: 140px;">라인코드 (Line)</th>
+                    <th data-sort="Factory" style="width: 170px;">공장 (Factory)</th>
+                    <th data-sort="Name" style="min-width: 240px;">라인명 (Name)</th>
+                    <th data-sort="EventUser" style="width: 140px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 110px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="line-sheet-tbody"></tbody>
@@ -1034,14 +1471,14 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="proc-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 110px;">공정코드 (Process)</th>
-                    <th style="min-width: 180px;">공정명 (Name)</th>
-                    <th style="width: 130px;">작업구분 (Work)</th>
-                    <th style="width: 130px;">공정유형 (Type)</th>
-                    <th style="width: 90px;">설비사용 (Y/N)</th>
-                    <th style="width: 120px;">작업자</th>
-                    <th style="width: 160px;">수정일시</th>
-                    <th style="width: 110px;">행 상태</th>
+                    <th data-sort="Process" style="width: 110px;">공정코드 (Process)</th>
+                    <th data-sort="Name" style="min-width: 180px;">공정명 (Name)</th>
+                    <th data-sort="Work" style="width: 130px;">작업구분 (Work)</th>
+                    <th data-sort="Type" style="width: 130px;">공정유형 (Type)</th>
+                    <th data-sort="MachineFlag" style="width: 90px;">설비사용 (Y/N)</th>
+                    <th data-sort="EventUser" style="width: 120px;">작업자</th>
+                    <th data-sort="EventTime" style="width: 160px;">수정일시</th>
+                    <th data-sort="_state" style="width: 110px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="proc-sheet-tbody"></tbody>
@@ -1077,13 +1514,13 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="employee-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 130px;">직원코드 (Employee)</th>
-                    <th style="min-width: 200px;">이름 (Name)</th>
-                    <th style="width: 120px;">공정 (Process)</th>
-                    <th style="width: 130px;">상태 (Status)</th>
-                    <th style="width: 130px;">작업자 (EventUser)</th>
-                    <th style="width: 160px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="Employee" style="width: 130px;">직원코드 (Employee)</th>
+                    <th data-sort="Name" style="min-width: 200px;">이름 (Name)</th>
+                    <th data-sort="Process" style="width: 120px;">공정 (Process)</th>
+                    <th data-sort="Status" style="width: 130px;">상태 (Status)</th>
+                    <th data-sort="EventUser" style="width: 130px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 160px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="employee-sheet-tbody"></tbody>
@@ -1119,11 +1556,11 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="routing-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 150px;">라우팅번호 (Routing)</th>
-                    <th style="min-width: 240px;">라우팅명 (Name)</th>
-                    <th style="width: 150px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="Routing" style="width: 150px;">라우팅번호 (Routing)</th>
+                    <th data-sort="Name" style="min-width: 240px;">라우팅명 (Name)</th>
+                    <th data-sort="EventUser" style="width: 150px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="routing-sheet-tbody"></tbody>
@@ -1161,18 +1598,18 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="routing-process-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 130px;">RoutingNo</th>
-                    <th style="min-width: 180px;">라우팅 (Routing)</th>
-                    <th style="width: 120px;">공정코드 (Process)</th>
-                    <th style="min-width: 160px;">공정명 (ProcessName)</th>
-                    <th style="min-width: 120px;">작업 (Work)</th>
-                    <th style="width: 100px;">이전 (PrevNo)</th>
-                    <th style="width: 100px;">다음 (NextNo)</th>
-                    <th style="width: 110px;">재작업 (ReworkNo)</th>
-                    <th style="width: 120px;">계획시간 (PlanLeadTime)</th>
-                    <th style="width: 130px;">작업자 (EventUser)</th>
-                    <th style="width: 170px;">수정일시 (EventTime)</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="RoutingNo" style="width: 130px;">RoutingNo</th>
+                    <th data-sort="Routing" style="min-width: 180px;">라우팅 (Routing)</th>
+                    <th data-sort="Process" style="width: 120px;">공정코드 (Process)</th>
+                    <th data-sort="ProcessName" style="min-width: 160px;">공정명 (ProcessName)</th>
+                    <th data-sort="Work" style="min-width: 120px;">작업 (Work)</th>
+                    <th data-sort="PrevNo" style="width: 100px;">이전 (PrevNo)</th>
+                    <th data-sort="NextNo" style="width: 100px;">다음 (NextNo)</th>
+                    <th data-sort="ReworkNo" style="width: 110px;">재작업 (ReworkNo)</th>
+                    <th data-sort="PlanLeadTime" style="width: 120px;">계획시간 (PlanLeadTime)</th>
+                    <th data-sort="EventUser" style="width: 130px;">작업자 (EventUser)</th>
+                    <th data-sort="EventTime" style="width: 170px;">수정일시 (EventTime)</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="routing-process-sheet-tbody"></tbody>
@@ -1225,20 +1662,20 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="mgmt-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="min-width: 120px;">관리번호</th>
-                    <th style="min-width: 140px;">제품명 (Name)</th>
-                    <th style="min-width: 130px;">라우팅 (Routing)</th>
-                    <th style="min-width: 90px;">고객사</th>
-                    <th style="min-width: 80px;">Memory</th>
-                    <th style="min-width: 70px;">PCB</th>
-                    <th style="min-width: 80px;">Lens</th>
-                    <th style="min-width: 95px;">Battery</th>
-                    <th style="min-width: 100px;">CPU</th>
-                    <th style="min-width: 70px;">Screen</th>
-                    <th style="width: 80px;">LotSize</th>
-                    <th style="width: 95px;">작업자</th>
-                    <th style="width: 110px;">수정일시</th>
-                    <th style="width: 80px;">행 상태</th>
+                    <th data-sort="Management" style="min-width: 120px;">관리번호</th>
+                    <th data-sort="Name" style="min-width: 140px;">제품명 (Name)</th>
+                    <th data-sort="Routing" style="min-width: 130px;">라우팅 (Routing)</th>
+                    <th data-sort="Customer" style="min-width: 90px;">고객사</th>
+                    <th data-sort="Memory" style="min-width: 80px;">Memory</th>
+                    <th data-sort="PCB" style="min-width: 70px;">PCB</th>
+                    <th data-sort="Lens" style="min-width: 80px;">Lens</th>
+                    <th data-sort="Battery" style="min-width: 95px;">Battery</th>
+                    <th data-sort="CPU" style="min-width: 100px;">CPU</th>
+                    <th data-sort="Screen" style="min-width: 70px;">Screen</th>
+                    <th data-sort="LotSize" style="width: 80px;">LotSize</th>
+                    <th data-sort="EventUser" style="width: 95px;">작업자</th>
+                    <th data-sort="EventTime" style="width: 110px;">수정일시</th>
+                    <th data-sort="_state" style="width: 80px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="mgmt-sheet-tbody"></tbody>
@@ -1278,13 +1715,13 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="defect-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 130px;">불량코드 (Defect)</th>
-                    <th style="min-width: 220px;">불량명 (Name)</th>
-                    <th style="width: 170px;">공정 (Process)</th>
-                    <th style="width: 100px;">정렬순서</th>
-                    <th style="width: 120px;">작업자</th>
-                    <th style="width: 150px;">수정일시</th>
-                    <th style="width: 90px;">행 상태</th>
+                    <th data-sort="Defect" style="width: 130px;">불량코드 (Defect)</th>
+                    <th data-sort="Name" style="min-width: 220px;">불량명 (Name)</th>
+                    <th data-sort="Process" style="width: 170px;">공정 (Process)</th>
+                    <th data-sort="SortSeq" style="width: 100px;">정렬순서</th>
+                    <th data-sort="EventUser" style="width: 120px;">작업자</th>
+                    <th data-sort="EventTime" style="width: 150px;">수정일시</th>
+                    <th data-sort="_state" style="width: 90px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="defect-sheet-tbody"></tbody>
@@ -1320,11 +1757,11 @@
                   <tr>
                     <th class="col-check"><input type="checkbox" id="alarm-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
-                    <th style="width: 140px;">알람코드 (Alarm)</th>
-                    <th style="min-width: 260px;">알람명 (Name)</th>
-                    <th style="width: 130px;">작업자</th>
-                    <th style="width: 160px;">수정일시</th>
-                    <th style="width: 100px;">행 상태</th>
+                    <th data-sort="Alarm" style="width: 140px;">알람코드 (Alarm)</th>
+                    <th data-sort="Name" style="min-width: 260px;">알람명 (Name)</th>
+                    <th data-sort="EventUser" style="width: 130px;">작업자</th>
+                    <th data-sort="EventTime" style="width: 160px;">수정일시</th>
+                    <th data-sort="_state" style="width: 100px;">행 상태</th>
                   </tr>
                 </thead>
                 <tbody id="alarm-sheet-tbody"></tbody>
@@ -1654,8 +2091,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-3"></script>
-  <script src="/static/js/app.js?v=20270102-20"></script>
+  <script src="/static/js/api.js?v=20270102-8"></script>
+  <script src="/static/js/app.js?v=20270103-1"></script>
 </body>
 
 </html>

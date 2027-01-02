@@ -1,7 +1,7 @@
 """MESDB Pydantic 요청/응답 스키마 정의."""
 from datetime import date, datetime
-from typing import Optional
-from pydantic import BaseModel, Field
+from typing import Literal, Optional
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------- 투입계획 (InputPlan) ----------
@@ -60,6 +60,30 @@ class SpecResultSaveRequest(BaseModel):
     Seq: int = Field(..., gt=0)
     Specs: list[SpecEntry] = Field(..., min_length=1)
     EventUser: str = Field("SYSTEM", max_length=50)
+
+
+# ---------- 자동 생산 처리 ----------
+class AutoProductionStartRequest(BaseModel):
+    """자동 생산 처리 설정. 시간 단위는 모두 분이다."""
+    MinMinutes: float = Field(2, ge=0.1, le=1440)
+    MaxMinutes: float = Field(5, ge=0.1, le=1440)
+    DefectRate: float = Field(2, ge=0, le=100)  # 제품 1개가 공정에서 불량이 될 확률(%)
+    FailureEnabled: bool = True
+    FailureMinMinutes: float = Field(10, ge=0.1, le=1440)  # 고장 발생 간격
+    FailureMaxMinutes: float = Field(30, ge=0.1, le=1440)
+    RepairMinMinutes: float = Field(3, ge=0.1, le=1440)  # 고장 발생부터 해제까지
+    RepairMaxMinutes: float = Field(10, ge=0.1, le=1440)
+
+    @model_validator(mode="after")
+    def check_range(self):
+        for name, low, high in (
+            ("시작~완료", self.MinMinutes, self.MaxMinutes),
+            ("고장 간격", self.FailureMinMinutes, self.FailureMaxMinutes),
+            ("고장 복구", self.RepairMinMinutes, self.RepairMaxMinutes),
+        ):
+            if low > high:
+                raise ValueError(f"{name} 최소 시간은 최대 시간보다 클 수 없습니다.")
+        return self
 
 
 # ---------- 설비 중지/해제 ----------
@@ -237,6 +261,23 @@ class WhereHouseBulkSaveRequest(BaseModel):
     rows: list[WhereHouseSaveRequest]
 
 
+# ---------- 설비 기준정보 (dbo.Machine) ----------
+class MachineSaveRequest(BaseModel):
+    """Status와 StopID는 실적 처리와 설비 중지/해제가 관리하므로 받지 않는다."""
+    Machine: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Factory: int = Field(..., ge=0, le=32767)
+    Line: int = Field(..., ge=0, le=32767)
+    Process: int = Field(..., ge=0, le=32767)
+    CycleType: str = Field(..., min_length=1, max_length=50)
+    Cycle: int = Field(..., ge=0, le=32767)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class MachineBulkSaveRequest(BaseModel):
+    rows: list[MachineSaveRequest]
+
+
 # ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------
 class MaterialInventorySaveRequest(BaseModel):
     WhereHouse: str = Field(..., min_length=1, max_length=50)
@@ -280,6 +321,19 @@ class MaterialMoveExecuteRequest(BaseModel):
     MoveStatus: str = Field("정상", max_length=50)
     EventUser: str = Field("SYSTEM", max_length=50)
     items: list[MaterialMoveItem] = Field(..., min_length=1)
+
+
+# ---------- 입고처리 (통합창고) ----------
+class MaterialReceiptItem(BaseModel):
+    Material: str = Field(..., min_length=1, max_length=50)
+    Qty: int = Field(..., ge=0, le=100_000_000)  # 필요 수량
+
+
+class MaterialReceiptRequest(BaseModel):
+    Management: str = Field(..., min_length=1, max_length=50)
+    Mode: Literal["차이", "전체"]  # 차이: 필요 수량 - 현재 재고, 전체: 필요 수량 그대로
+    EventUser: str = Field("SYSTEM", max_length=50)
+    items: list[MaterialReceiptItem] = Field(..., min_length=1)
 
 
 # ---------- 기종별 사양입력 (dbo.ManagementSpec) ----------

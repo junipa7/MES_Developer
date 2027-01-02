@@ -1,7 +1,7 @@
 """MESDB 핵심 비즈니스 로직 서비스 (MSSQL 저장프로시저 연동 + SQLite 데모 호환)."""
 from datetime import datetime, date, timedelta
 from fastapi import HTTPException
-from sqlalchemy import func, text
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -45,6 +45,7 @@ from app.schemas.mes_schemas import (
     LotReleaseRequest,
     LotStopRequest,
     MachineReleaseRequest,
+    MachineSaveRequest,
     MachineStopRequest,
     ManagementSaveRequest,
     ManagementSpecSaveRequest,
@@ -52,6 +53,7 @@ from app.schemas.mes_schemas import (
     RoutingSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
+    MaterialReceiptRequest,
     ProcessSaveRequest,
     RoutingProcessSaveRequest,
     SpecSaveRequest,
@@ -62,6 +64,11 @@ from app.schemas.mes_schemas import (
 
 def _is_mssql() -> bool:
     return settings.DB_TYPE == "mssql"
+
+
+def current_time(db: Session) -> datetime:
+    """현재시간. MSSQL은 SP가 기록에 사용하는 DB 서버의 시계(GETDATE)를 따른다."""
+    return db.execute(text("SELECT GETDATE()")).scalar() if _is_mssql() else datetime.now()
 
 
 def _exec_sp(db: Session, sql: str, params: dict) -> None:
@@ -183,9 +190,9 @@ def get_dashboard_summary(db: Session) -> dict:
         .filter(Lot.EventTime >= daily_start_time, Lot.EventTime < daily_end_time)
         .all()
     )
-    daily_dates = [
+    daily_dates = [  # 최근 일자가 먼저 오는 역순
         (daily_end_date - timedelta(days=offset)).isoformat()
-        for offset in range(13, -1, -1)
+        for offset in range(14)
     ]
     daily_quantities: dict[str, dict[str, int]] = {}
     for lot_management, input_qty, event_time in daily_lots:
@@ -278,8 +285,9 @@ def get_defect_rates(
     factory: int | None = None,
     line: int | None = None,
     process: int | None = None,
+    management: str | None = None,
 ) -> dict:
-    """기간별 공장별·라인별·공정별 불량율 집계 (완료 실적 Work='완료' 기준)."""
+    """기간별 공장별·라인별·공정별·관리번호별 불량율 집계 (완료 실적 Work='완료' 기준)."""
     def _parse_date(val: str | None, fallback: date) -> date:
         if not val:
             return fallback
@@ -297,6 +305,7 @@ def get_defect_rates(
     factories = {f.Factory: f.Name for f in db.query(Factory).all()}
     lines = {ln.Line: (ln.Factory, ln.Name) for ln in db.query(Line).all()}
     procs = {p.Process: (p.Name, p.Type) for p in db.query(Process).all()}
+    managements = {m.Management: m.Name for m in db.query(Management.Management, Management.Name).all()}
 
     q = (
         db.query(
@@ -308,6 +317,7 @@ def get_defect_rates(
             ProcessResult.FinishTime,
             Lot.Factory,
             Lot.Line,
+            Lot.Management,
         )
         .join(Lot, ProcessResult.Lot == Lot.Lot)
         .filter(ProcessResult.Work == "완료")
@@ -322,6 +332,8 @@ def get_defect_rates(
         q = q.filter(Lot.Line == line)
     if process is not None:
         q = q.filter(ProcessResult.Process == process)
+    if management:
+        q = q.filter(Lot.Management == management)
 
     rows = q.all()
 
@@ -338,8 +350,9 @@ def get_defect_rates(
     by_factory: dict[int, dict] = {}
     by_line: dict[tuple[int, int], dict] = {}
     by_process: dict[int, dict] = {}
+    by_management: dict[str, dict] = {}
 
-    for lot_id, proc_code, inp_qty, def_qty, res_qty, _finish_time, fac_code, line_code in rows:
+    for lot_id, proc_code, inp_qty, def_qty, res_qty, _finish_time, fac_code, line_code, mgmt_code in rows:
         inp = int(inp_qty or 0)
         dft = int(def_qty or 0)
         good = int(res_qty if res_qty is not None else max(inp - dft, 0))
@@ -369,6 +382,13 @@ def get_defect_rates(
         pb["defect"] += dft
         pb["good"] += good
         pb["records"] += 1
+
+        mb = by_management.setdefault(mgmt_code, _new_bucket())
+        mb["lots"].add(lot_id)
+        mb["input"] += inp
+        mb["defect"] += dft
+        mb["good"] += good
+        mb["records"] += 1
 
     factory_list = [
         {
@@ -418,6 +438,21 @@ def get_defect_rates(
     ]
     process_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Process"]))
 
+    management_list = [
+        {
+            "Management": code,
+            "ManagementName": managements.get(code, code),
+            "Records": b["records"],
+            "LotCount": len(b["lots"]),
+            "InputQty": b["input"],
+            "DefectQty": b["defect"],
+            "GoodQty": b["good"],
+            "DefectRate": _calc_rate(b["defect"], b["input"]),
+        }
+        for code, b in by_management.items()
+    ]
+    management_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Management"]))
+
     return {
         "start_date": s_date.isoformat() if s_date else "",
         "end_date": e_date.isoformat() if e_date else "",
@@ -432,6 +467,7 @@ def get_defect_rates(
         "by_factory": factory_list,
         "by_line": line_list,
         "by_process": process_list,
+        "by_management": management_list,
     }
 
 
@@ -957,6 +993,86 @@ def release_machine(db: Session, payload: MachineReleaseRequest) -> dict:
         machine.EventUser = payload.EventUser
     db.commit()
     return {"ok": True, "message": "설비 중지가 해제되었습니다."}
+
+
+def get_machine_stops(
+    db: Session,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    factory: int | None = None,
+    line: int | None = None,
+    process: int | None = None,
+    machine: str | None = None,
+) -> dict:
+    """설비 중지 이력 조회.
+
+    기간과 겹치는 중지를 모두 포함하므로, 기간 전에 시작해 아직 해제되지 않은 중지도 조회된다.
+    중지시간은 기간으로 자르지 않은 전체 시간이며, 미해제 건은 현재시간까지로 계산한다.
+    """
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=400, detail="시작일이 종료일보다 클 수 없습니다.")
+
+    now = current_time(db)
+
+    q = (
+        db.query(MachineStop, Machine, Factory.Name, Line.Name, Process.Name)
+        .outerjoin(Machine, Machine.Machine == MachineStop.Machine)
+        .outerjoin(Factory, Factory.Factory == Machine.Factory)
+        .outerjoin(Line, Line.Line == Machine.Line)
+        .outerjoin(Process, Process.Process == Machine.Process)
+    )
+    if start_date:
+        q = q.filter(or_(
+            MachineStop.Status == "STOP",
+            MachineStop.ReleaseTime >= datetime.combine(start_date, datetime.min.time()),
+        ))
+    if end_date:
+        q = q.filter(MachineStop.StopTime < datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
+    if factory is not None:
+        q = q.filter(Machine.Factory == factory)
+    if line is not None:
+        q = q.filter(Machine.Line == line)
+    if process is not None:
+        q = q.filter(Machine.Process == process)
+    if machine:
+        q = q.filter(MachineStop.Machine == machine)
+
+    items = []
+    for stop, mc, factory_name, line_name, process_name in q.order_by(
+        MachineStop.StopTime.desc(), MachineStop.StopID.desc()
+    ).all():
+        ongoing = stop.Status == "STOP"
+        stop_seconds = max(int(((now if ongoing else stop.ReleaseTime) - stop.StopTime).total_seconds()), 0)
+        items.append({
+            "StopID": stop.StopID,
+            "Machine": stop.Machine,
+            "MachineName": mc.Name if mc else stop.Machine,
+            "FactoryName": factory_name or "-",
+            "LineName": line_name or "-",
+            "ProcessName": process_name or "-",
+            "StopCode": stop.StopCode,
+            "Ongoing": ongoing,
+            "StopReason": stop.StopReason,
+            "StopWorker": stop.StopWorker,
+            "StopTime": stop.StopTime.isoformat(),
+            "ReleaseTime": None if ongoing else stop.ReleaseTime.isoformat(),
+            "ReleaseReason": stop.ReleaseReason,
+            "ReleaseWorker": stop.ReleaseWorker,
+            "StopSeconds": stop_seconds,
+        })
+
+    total_seconds = sum(item["StopSeconds"] for item in items)
+    return {
+        "now": now.isoformat(),
+        "summary": {
+            "count": len(items),
+            "ongoing_count": sum(item["Ongoing"] for item in items),
+            "machine_count": len({item["Machine"] for item in items}),
+            "total_seconds": total_seconds,
+            "avg_seconds": total_seconds // len(items) if items else 0,
+        },
+        "items": items,
+    }
 
 
 # ---------- 코드 조회 & 공정(dbo.Process) 관리 ----------
@@ -1751,6 +1867,55 @@ def delete_warehouse(db: Session, warehouse_code: str) -> dict:
     return {"ok": True, "WhereHouse": warehouse_code, "message": f"창고 {warehouse_code} 삭제 완료"}
 
 
+# ---------- 설비(dbo.Machine) 기준정보 관리 ----------
+def save_machine(db: Session, payload: MachineSaveRequest) -> dict:
+    code = payload.Machine.strip()
+    name = payload.Name.strip()
+    cycle_type = payload.CycleType.strip()
+    if not code or not name or not cycle_type:
+        raise HTTPException(status_code=400, detail="설비코드, 설비명, 주기유형을 모두 입력하세요.")
+    if not db.query(Factory).filter(Factory.Factory == payload.Factory).first():
+        raise HTTPException(status_code=400, detail=f"공장코드가 없습니다. [Factory = {payload.Factory}]")
+    line = db.query(Line).filter(Line.Line == payload.Line).first()
+    if not line:
+        raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+    if line.Factory != payload.Factory:
+        raise HTTPException(status_code=400, detail=f"선택한 라인은 공장 {line.Factory} 소속입니다. [Line = {payload.Line}]")
+    if not db.query(Process).filter(Process.Process == payload.Process).first():
+        raise HTTPException(status_code=400, detail=f"공정코드가 없습니다. [Process = {payload.Process}]")
+
+    machine = db.query(Machine).filter(Machine.Machine == code).first()
+    if machine is None:
+        machine = Machine(Machine=code, StopID=0, Status="WAIT")
+        db.add(machine)
+    machine.Name = name
+    machine.Factory = payload.Factory
+    machine.Line = payload.Line
+    machine.Process = payload.Process
+    machine.CycleType = cycle_type
+    machine.Cycle = payload.Cycle
+    machine.EventTime = datetime.now()
+    machine.EventUser = payload.EventUser.strip() or "SYSTEM"
+    db.commit()
+    return {"ok": True, "Machine": code, "message": f"설비 {code} 저장 완료"}
+
+
+def delete_machine(db: Session, machine_code: str) -> dict:
+    machine = db.query(Machine).filter(Machine.Machine == machine_code).first()
+    if machine is None:
+        raise HTTPException(status_code=404, detail=f"삭제할 설비가 없습니다. [Machine = {machine_code}]")
+    if machine.Status != "WAIT":
+        raise HTTPException(status_code=400, detail=f"설비 {machine_code}은 {machine.Status} 상태라 삭제할 수 없습니다. (WAIT 상태만 가능)")
+    if (
+        db.query(ProcessResult).filter(ProcessResult.Machine == machine_code).first()
+        or db.query(MachineStop).filter(MachineStop.Machine == machine_code).first()
+    ):
+        raise HTTPException(status_code=400, detail=f"설비 {machine_code}은 공정실적 또는 중지 이력이 있어 삭제할 수 없습니다.")
+    db.delete(machine)
+    db.commit()
+    return {"ok": True, "Machine": machine_code, "message": f"설비 {machine_code} 삭제 완료"}
+
+
 # ---------- 창고별 자재재고(dbo.MaterialInventory) 관리 ----------
 def list_inventory(db: Session, where_house: str = "전체") -> list[dict]:
     wh_val = (where_house or "전체").strip() or "전체"
@@ -2187,6 +2352,152 @@ def execute_material_moves(db: Session, payload: MaterialMoveExecuteRequest) -> 
         "failed": len(errors),
         "errors": errors,
         "message": f"자재이동 완료 ({from_wh} → {to_wh}): 성공 {saved}건 / 실패 {len(errors)}건",
+    }
+
+
+# ---------- 입고처리 (통합창고) ----------
+RECEIPT_WAREHOUSE_NAME = "통합창고"
+
+
+def _receipt_warehouse(db: Session) -> WhereHouse:
+    warehouse = (
+        db.query(WhereHouse)
+        .filter(WhereHouse.Name == RECEIPT_WAREHOUSE_NAME)
+        .order_by(WhereHouse.WhereHouse.asc())
+        .first()
+    )
+    if warehouse is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"창고 관리에 이름이 '{RECEIPT_WAREHOUSE_NAME}'인 창고가 없어 입고할 수 없습니다.",
+        )
+    return warehouse
+
+
+def get_receipt_materials(db: Session, management: str) -> dict:
+    """기종 BOM의 원자재(ROH)를 자재별로 합산하고 통합창고의 정상 재고를 함께 반환한다."""
+    warehouse = _receipt_warehouse(db)
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+    stock = dict(
+        db.query(MaterialInventory.Material, MaterialInventory.Qty)
+        .filter(MaterialInventory.WhereHouse == warehouse.WhereHouse, MaterialInventory.Status == "정상")
+        .all()
+    )
+    rows = (
+        db.query(BillOfMaterial, Material)
+        .join(Material, Material.Material == BillOfMaterial.Material)
+        .filter(BillOfMaterial.Management == management)
+        .order_by(BillOfMaterial.Seq.asc())
+        .all()
+    )
+    items: dict[str, dict] = {}
+    for bom, material in rows:
+        if (material.Type or "").strip().upper() != "ROH":
+            continue
+        # 같은 자재가 여러 공정에 투입되면 소요량을 합쳐야 재고와의 차이를 한 번만 계산한다.
+        item = items.setdefault(material.Material, {
+            "Material": material.Material,
+            "MaterialName": material.Name,
+            "Processes": [],
+            "BomQty": 0,
+            "StockQty": int(stock.get(material.Material, 0)),
+        })
+        item["BomQty"] += bom.Qty
+        process_name = procs.get(bom.Process, str(bom.Process))
+        if bom.Process != 0 and process_name not in item["Processes"]:
+            item["Processes"].append(process_name)
+    return {
+        "WhereHouse": warehouse.WhereHouse,
+        "WhereHouseName": warehouse.Name,
+        "Management": management,
+        "items": list(items.values()),
+    }
+
+
+def receive_materials(db: Session, payload: MaterialReceiptRequest) -> dict:
+    """통합창고에 자재를 입고한다. 한 건이라도 실패하면 전체를 취소한다."""
+    warehouse = _receipt_warehouse(db)
+    user = payload.EventUser.strip() or "SYSTEM"
+    required = {item.Material.strip(): item.Qty for item in payload.items}
+    if len(required) != len(payload.items):
+        raise HTTPException(status_code=400, detail="같은 자재가 중복되어 있습니다.")
+    allowed = {item["Material"] for item in get_receipt_materials(db, payload.Management)["items"]}
+    unknown = [material for material in required if material not in allowed]
+    if unknown:
+        raise HTTPException(
+            status_code=400, detail=f"{payload.Management} BOM의 원자재가 아닙니다: {', '.join(unknown)}"
+        )
+
+    now = current_time(db)
+    received: list[dict] = []
+    try:
+        for material, qty in required.items():
+            # 화면을 연 뒤 재고가 바뀌었을 수 있으므로 저장 시점의 재고를 잠그고 차이를 계산한다.
+            inventory = (
+                db.query(MaterialInventory)
+                .with_hint(MaterialInventory, "WITH (UPDLOCK, HOLDLOCK)", "mssql")
+                .filter(
+                    MaterialInventory.WhereHouse == warehouse.WhereHouse,
+                    MaterialInventory.Material == material,
+                    MaterialInventory.Status == "정상",
+                )
+                .populate_existing()
+                .first()
+            )
+            stock = inventory.Qty if inventory else 0
+            receipt_qty = qty if payload.Mode == "전체" else max(qty - stock, 0)
+            if receipt_qty <= 0:
+                continue
+            if _is_mssql():
+                db.execute(
+                    text("EXEC dbo.MaterialInventory_Create :WhereHouse, :Material, :Status, :Qty, :EventUser"),
+                    {
+                        "WhereHouse": warehouse.WhereHouse,
+                        "Material": material,
+                        "Status": "정상",
+                        "Qty": receipt_qty,
+                        "EventUser": user,
+                    },
+                )
+            else:
+                # SQLite 데모 호환 로직 (dbo.MaterialInventory_Create 동일 규칙)
+                if warehouse.Type != "원자재창고":
+                    raise HTTPException(
+                        status_code=400, detail=f"입고는 원자재창고에서만 가능합니다. [Type = {warehouse.Type}]"
+                    )
+                db.add(MaterialMove(
+                    MoveTime=now, Material=material, Qty=str(receipt_qty), WhereHouse="", Status="입고",
+                    MoveHouse=warehouse.WhereHouse, MoveStatus="정상", EventTime=now, EventUser=user,
+                ))
+                if inventory:
+                    inventory.Qty += receipt_qty
+                    inventory.EventTime = now
+                    inventory.EventUser = user
+                else:
+                    db.add(MaterialInventory(
+                        WhereHouse=warehouse.WhereHouse, Material=material, Status="정상", Qty=receipt_qty,
+                        EventTime=now, EventUser=user,
+                    ))
+            received.append({"Material": material, "Qty": receipt_qty, "StockQty": stock + receipt_qty})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"입고처리를 취소했습니다: {exc}") from exc
+
+    total = sum(row["Qty"] for row in received)
+    return {
+        "ok": True,
+        "WhereHouse": warehouse.WhereHouse,
+        "Management": payload.Management,
+        "received": received,
+        "total": total,
+        "message": (
+            f"{warehouse.Name} 입고 완료: 자재 {len(received)}종, 총 {total:,}개"
+            if received else "재고가 충분하여 입고할 자재가 없습니다."
+        ),
     }
 
 
