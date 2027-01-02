@@ -223,11 +223,15 @@ async def upload_factory_excel(
 
 
 @router.get("/lines")
-def list_lines(db: Session = Depends(get_db)):
+def list_lines(factory: Optional[int] = Query(None), db: Session = Depends(get_db)):
+    factories = {row.Factory: row.Name for row in db.query(Factory).all()}
+    query = db.query(Line)
+    if factory is not None:
+        query = query.filter(Line.Factory == factory)
     return [
-        {"Line": ln.Line, "Name": ln.Name,
+        {"Line": ln.Line, "Factory": ln.Factory, "FactoryName": factories.get(ln.Factory, str(ln.Factory)), "Name": ln.Name,
          "EventTime": ln.EventTime.isoformat() if ln.EventTime else None, "EventUser": ln.EventUser}
-        for ln in db.query(Line).order_by(Line.Line.asc()).all()
+        for ln in query.order_by(Line.Factory.asc(), Line.Line.asc()).all()
     ]
 
 
@@ -245,9 +249,9 @@ def save_lines_bulk(payload: LineBulkSaveRequest, db: Session = Depends(get_db))
             mes_service.save_line(db, row)
             saved += 1
         except HTTPException as exc:
-            errors.append({"row": idx, "Line": row.Line, "error": str(exc.detail)})
+            errors.append({"row": idx, "Factory": row.Factory, "Line": row.Line, "error": str(exc.detail)})
         except Exception as exc:
-            errors.append({"row": idx, "Line": row.Line, "error": str(exc)})
+            errors.append({"row": idx, "Factory": row.Factory, "Line": row.Line, "error": str(exc)})
     return {"ok": len(errors) == 0, "saved": saved, "failed": len(errors), "errors": errors}
 
 
@@ -258,12 +262,13 @@ def delete_line(line_code: int, db: Session = Depends(get_db)):
 
 @router.get("/lines/excel-template")
 def download_line_template():
-    return _build_excel_template("Line", "line_template", ["Line", "Name", "EventUser"],
-                                 [1, "조립1라인", "SYSTEM"])
+    return _build_excel_template("Line", "line_template", ["Line", "Factory", "Name", "EventUser"],
+                                 [1, 1, "조립1라인", "SYSTEM"])
 
 
 _LINE_HEADER_MAP = {
     "line": "Line", "라인": "Line", "라인코드": "Line",
+    "factory": "Factory", "공장": "Factory", "공장코드": "Factory",
     "name": "Name", "이름": "Name", "라인명": "Name",
     "eventuser": "EventUser", "작업자": "EventUser", "사용자": "EventUser",
 }
@@ -282,6 +287,7 @@ async def upload_line_excel(
         try:
             payload = LineSaveRequest(
                 Line=int(float(_cell_str(row, "Line"))),
+                Factory=int(float(_cell_str(row, "Factory"))),
                 Name=_cell_str(row, "Name"),
                 EventUser=_cell_str(row, "EventUser", event_user) or event_user,
             )

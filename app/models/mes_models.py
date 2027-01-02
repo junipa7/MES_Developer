@@ -115,6 +115,7 @@ class Line(Base):
     __tablename__ = "Line"
 
     Line = Column(SmallInteger, primary_key=True, autoincrement=False)
+    Factory = Column(SmallInteger, nullable=False)
     Name = Column(String(50), nullable=False)
     EventTime = Column(DateTime, nullable=False, default=datetime.now)
     EventUser = Column(String(50), nullable=False, default="SYSTEM")

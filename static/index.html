@@ -5,7 +5,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-1" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-8" />
 </head>
 
 <body>
@@ -22,7 +22,8 @@
 
       <nav class="nav-list" aria-label="주요 메뉴" role="tree">
         <div class="nav-group" data-group="status">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-status" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-status"
+            role="treeitem">
             <span class="nav-group-label">현황</span>
             <span class="nav-chevron">▾</span>
           </button>
@@ -37,7 +38,8 @@
         </div>
 
         <div class="nav-group" data-group="design">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-design" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-design"
+            role="treeitem">
             <span class="nav-group-label">설계</span>
             <span class="nav-chevron">▾</span>
           </button>
@@ -52,7 +54,8 @@
               <span class="nav-dot"></span>관리번호별 BOM (BOM)
             </button>
             <div class="nav-group nav-group-nested" data-group="design-master-data">
-              <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-design-master-data" role="treeitem">
+              <button type="button" class="nav-group-toggle" aria-expanded="true"
+                aria-controls="nav-children-design-master-data" role="treeitem">
                 <span class="nav-group-label">기준정보</span>
                 <span class="nav-chevron">▾</span>
               </button>
@@ -67,7 +70,8 @@
 
         <!-- 대그룹: 제조 -->
         <div class="nav-group" data-group="manufacturing">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-manufacturing" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-manufacturing"
+            role="treeitem">
             <span class="nav-group-label">제조</span>
             <span class="nav-chevron">▾</span>
           </button>
@@ -75,14 +79,27 @@
             <button class="nav-item nav-sub-item" data-view="plans">
               <span class="nav-dot"></span>투입계획 (InputPlan)
             </button>
+            <button class="nav-item nav-sub-item" data-view="lot-creation">
+              <span class="nav-dot"></span>LOT 생성
+            </button>
             <button class="nav-item nav-sub-item" data-view="lots">
-              <span class="nav-dot"></span>LOT 추적 · 공정실적
+              <span class="nav-dot"></span>LOT 목록
+            </button>
+            <button class="nav-item nav-sub-item" data-view="lot-process">
+              <span class="nav-dot"></span>실적 처리
+            </button>
+            <button class="nav-item nav-sub-item" data-view="lot-stop">
+              <span class="nav-dot"></span>LOT 중지
+            </button>
+            <button class="nav-item nav-sub-item" data-view="process-results">
+              <span class="nav-dot"></span>최근 공정실적 이력
             </button>
             <button class="nav-item nav-sub-item" data-view="routing-processes">
               <span class="nav-dot"></span>라우팅 공정 (RoutingProcess)
             </button>
             <div class="nav-group nav-group-nested collapsed" data-group="master-data">
-              <button type="button" class="nav-group-toggle" aria-expanded="false" aria-controls="nav-children-master-data" role="treeitem">
+              <button type="button" class="nav-group-toggle" aria-expanded="false"
+                aria-controls="nav-children-master-data" role="treeitem">
                 <span class="nav-group-label">기준정보</span>
                 <span class="nav-chevron">▾</span>
               </button>
@@ -108,13 +125,15 @@
         </div>
 
         <div class="nav-group" data-group="quality">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-quality" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-quality"
+            role="treeitem">
             <span class="nav-group-label">품질</span>
             <span class="nav-chevron">▾</span>
           </button>
           <div class="nav-sublist" id="nav-children-quality" role="group">
             <div class="nav-group nav-group-nested" data-group="quality-master">
-              <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-quality-master" role="treeitem">
+              <button type="button" class="nav-group-toggle" aria-expanded="true"
+                aria-controls="nav-children-quality-master" role="treeitem">
                 <span class="nav-group-label">기준정보</span>
                 <span class="nav-chevron">▾</span>
               </button>
@@ -132,7 +151,8 @@
 
         <!-- 대그룹: 설비 -->
         <div class="nav-group" data-group="equipment">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-equipment" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-equipment"
+            role="treeitem">
             <span class="nav-group-label">설비</span>
             <span class="nav-chevron">▾</span>
           </button>
@@ -145,7 +165,8 @@
 
         <!-- 대그룹: 자재 -->
         <div class="nav-group" data-group="material">
-          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-material" role="treeitem">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-material"
+            role="treeitem">
             <span class="nav-group-label">자재</span>
             <span class="nav-chevron">▾</span>
           </button>
@@ -156,8 +177,12 @@
             <button class="nav-item nav-sub-item" data-view="material-move">
               <span class="nav-dot"></span>자재이동 (MaterialMove)
             </button>
+            <button class="nav-item nav-sub-item" data-view="material-move-history">
+              <span class="nav-dot"></span>자재이동 이력 (MaterialMove)
+            </button>
             <div class="nav-group nav-group-nested" data-group="material-master">
-              <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-material-master" role="treeitem">
+              <button type="button" class="nav-group-toggle" aria-expanded="true"
+                aria-controls="nav-children-material-master" role="treeitem">
                 <span class="nav-group-label">기준정보</span>
                 <span class="nav-chevron">▾</span>
               </button>
@@ -186,11 +211,15 @@
       </div>
     </aside>
 
+    <div id="sidebar-resizer" class="sidebar-resizer" role="separator" aria-orientation="vertical"
+      aria-label="사이드 메뉴 너비 조절" aria-valuemin="190" aria-valuemax="520" aria-valuenow="248" tabindex="0"></div>
+
     <!-- 메인 영역 -->
     <div class="main-area">
       <header class="topbar">
         <div>
-          <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약)</span></h1>
+          <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
+              가동 현황 요약)</span></h1>
         </div>
         <div class="topbar-actions">
           <span id="clock" class="clock"></span>
@@ -225,7 +254,8 @@
               <button type="button" class="btn btn-secondary" id="btn-erd-zoom-reset">100%</button>
               <button type="button" class="btn btn-secondary" id="btn-erd-zoom-in" aria-label="확대">+</button>
             </div>
-            <button type="button" id="btn-erd-fields-toggle" class="btn btn-secondary" aria-expanded="false">필드 펼치기</button>
+            <button type="button" id="btn-erd-fields-toggle" class="btn btn-secondary" aria-expanded="false">필드
+              펼치기</button>
             <button type="button" id="btn-erd-refresh" class="btn btn-secondary">새로고침</button>
           </div>
           <div id="erd-source-note" class="erd-source-note hidden"></div>
@@ -335,7 +365,72 @@
           </article>
         </section>
 
-        <!-- 3. LOT 추적 / 공정실적 -->
+        <section id="view-lot-creation" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <label for="lc-plan-select">PlanID</label>
+              <select id="lc-plan-select"></select>
+            </div>
+            <button id="btn-lot-creation-refresh" class="btn btn-secondary">새로고침</button>
+          </div>
+          <article class="panel" style="margin-bottom:18px;">
+            <div class="panel-header">
+              <h2>투입계획 정보</h2>
+            </div>
+            <div id="lc-plan-info" class="panel-body">
+              <div class="empty-state">PlanID를 선택하세요.</div>
+            </div>
+          </article>
+          <article class="panel" style="margin-bottom:18px;">
+            <div class="panel-header">
+              <h2>라인별 투입대기량 및 재공량</h2>
+              <span class="sheet-hint">투입대기: 최초 공정 시작 전 LOT 수량 · 재공: 완료 전 현재 LOT 수량</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead id="lc-line-wip-thead">
+                  <tr>
+                    <th>항목</th>
+                  </tr>
+                </thead>
+                <tbody id="lc-line-wip-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+          <article class="panel">
+            <div class="panel-header">
+              <h2>투입 위치 및 LOT 생성</h2>
+            </div>
+            <form id="lot-create-form" class="form-stack" style="padding:18px;">
+              <input id="lc-plan-id" type="hidden" />
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="lc-factory">공장 *</label>
+                  <select id="lc-factory" required></select>
+                </div>
+                <div class="form-field">
+                  <label for="lc-line">투입할 Line *</label>
+                  <select id="lc-line" required></select>
+                </div>
+              </div>
+              <div class="form-row-2">
+                <div class="form-field">
+                  <label for="lc-max-qty">생성 LOT 개수 *</label>
+                  <input id="lc-max-qty" type="number" min="1" max="100" value="1" required />
+                </div>
+                <div class="form-field">
+                  <label for="lc-user">작업자 *</label>
+                  <input id="lc-user" type="text" value="이승훈" required />
+                </div>
+              </div>
+              <div class="modal-actions">
+                <button type="submit" class="btn btn-primary">LOT 생성</button>
+              </div>
+            </form>
+          </article>
+        </section>
+
+        <!-- 3. LOT 목록 -->
         <section id="view-lots" class="view">
           <div class="toolbar">
             <div class="filter-group" style="flex-wrap: wrap;">
@@ -383,6 +478,13 @@
             </div>
           </article>
 
+        </section>
+
+        <section id="view-process-results" class="view">
+          <div class="toolbar">
+            <div class="filter-group"><span>최근 공정 완료 실적 (dbo.ProcessResult)</span></div>
+            <button type="button" id="btn-process-results-refresh" class="btn btn-secondary">새로고침</button>
+          </div>
           <article class="panel">
             <div class="panel-header">
               <h2>최근 공정실적 이력 (dbo.ProcessResult)</h2>
@@ -583,10 +685,14 @@
             </div>
           </div>
 
-          <article class="panel sheet-panel" style="margin-bottom: 16px;">
+          <article class="panel sheet-panel">
             <div class="panel-header">
               <h2>BOM 자재 목록 (ROH 전용) · 이동 수량 입력 <span id="mm-row-count" class="count-pill">0건</span></h2>
-              <span class="sheet-hint">ROH(원자재)만 표시됩니다 · 이동전 재고보다 큰 수량을 입력하면 오류가 표시됩니다 (SP: dbo.MaterialMove_Moving)</span>
+              <div class="sheet-actions">
+                <span class="sheet-hint">ROH(원자재)만 표시됩니다 · 이동전 재고보다 큰 수량을 입력하면 오류가 표시됩니다 (SP:
+                  dbo.MaterialMove_Moving)</span>
+                <button type="button" class="btn btn-secondary btn-xs" data-goto="material-move-history">이동 이력</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="spreadsheet-table" id="mm-sheet-table">
@@ -608,10 +714,20 @@
               </table>
             </div>
           </article>
+        </section>
 
+        <!-- 5-2b. 최근 자재이동 이력 (dbo.MaterialMove) -->
+        <section id="view-material-move-history" class="view">
+          <div class="toolbar">
+            <div class="filter-group"><span>최근 처리된 자재이동 이력 (dbo.MaterialMove)</span></div>
+            <div class="sheet-actions">
+              <button type="button" class="btn btn-secondary btn-xs" data-goto="material-move">자재이동</button>
+              <button type="button" id="btn-mm-history-refresh" class="btn btn-secondary">새로고침</button>
+            </div>
+          </div>
           <article class="panel">
             <div class="panel-header">
-              <h2>최근 자재이동 이력 (dbo.MaterialMove)</h2>
+              <h2>최근 자재이동 이력 (dbo.MaterialMove) <span id="mm-history-count" class="count-pill">0건</span></h2>
             </div>
             <div class="table-wrap">
               <table>
@@ -737,7 +853,6 @@
             <div class="filter-group">
               <label for="bom-mgmt-filter">관리번호 (Management)</label>
               <select id="bom-mgmt-filter">
-                <option value="전체">전체</option>
               </select>
               <button id="btn-bom-search" class="btn btn-secondary">조회</button>
             </div>
@@ -768,7 +883,8 @@
             <article class="panel sheet-panel bom-tree-panel">
               <div class="panel-header">
                 <h2>dbo.BillOfMaterial Tree <span id="bom-row-count" class="count-pill">0건</span></h2>
-                <span class="sheet-hint">트리 노드를 접거나 펼치고, 셀을 직접 수정한 뒤 [저장]을 누르세요 (SP: BillOfMaterial_Treeview / Save / Delete)</span>
+                <span class="sheet-hint">트리 노드를 접거나 펼치고, 셀을 직접 수정한 뒤 [저장]을 누르세요 (SP: BillOfMaterial_Treeview / Save /
+                  Delete)</span>
               </div>
               <div class="table-wrap">
                 <table class="spreadsheet-table bom-tree-table" id="bom-sheet-table">
@@ -873,6 +989,7 @@
                     <th class="col-check"><input type="checkbox" id="line-check-all" title="전체 선택" /></th>
                     <th class="col-num">#</th>
                     <th style="width: 140px;">라인코드 (Line)</th>
+                    <th style="width: 170px;">공장 (Factory)</th>
                     <th style="min-width: 240px;">라인명 (Name)</th>
                     <th style="width: 140px;">작업자 (EventUser)</th>
                     <th style="width: 170px;">수정일시 (EventTime)</th>
@@ -1099,7 +1216,8 @@
           <article class="panel sheet-panel">
             <div class="panel-header">
               <h2>dbo.Management 스프레드시트 <span id="mgmt-row-count" class="count-pill">0건</span></h2>
-              <span class="sheet-hint">신규 추가 시 관리번호를 비워두면 자동 채번됩니다 (SP: Management_Select / Management_Save / Management_Delete)</span>
+              <span class="sheet-hint">신규 추가 시 관리번호를 비워두면 자동 채번됩니다 (SP: Management_Select / Management_Save /
+                Management_Delete)</span>
             </div>
             <div class="table-wrap">
               <table class="spreadsheet-table" id="mgmt-sheet-table">
@@ -1284,145 +1402,217 @@
     </div>
   </div>
 
-  <!-- LOT 생성 모달 -->
-  <div id="modal-lot-create" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>LOT 생성 (Lot_Create)</h3>
-        <button class="modal-close" data-close="modal-lot-create">×</button>
-      </div>
-      <form id="lot-create-form" class="form-stack">
-        <input id="lc-plan-id" type="hidden" />
-        <div class="form-field">
-          <label>대상 투입계획</label>
-          <input id="lc-plan-label" type="text" readonly />
-        </div>
-        <div class="form-row-2">
-          <div class="form-field">
-            <label for="lc-factory">공장 *</label>
-            <select id="lc-factory" required></select>
-          </div>
-          <div class="form-field">
-            <label for="lc-line">라인 *</label>
-            <select id="lc-line" required></select>
-          </div>
-        </div>
-        <div class="form-row-2">
-          <div class="form-field">
-            <label for="lc-max-qty">생성 LOT 개수 *</label>
-            <input id="lc-max-qty" type="number" min="1" max="100" value="1" readonly required />
-          </div>
-          <div class="form-field">
-            <label for="lc-user">작업자 *</label>
-            <input id="lc-user" type="text" value="이승훈" required />
-          </div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-close="modal-lot-create">취소</button>
-          <button type="submit" class="btn btn-primary">LOT 생성</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- 공정실적 처리 모달 -->
-  <div id="modal-lot-run" class="modal hidden" role="dialog" aria-modal="true">
-    <div id="modal-lot-run-card" class="modal-card">
+  <section id="view-lot-process" class="view">
+    <article id="modal-lot-run-card" class="panel lot-action-card">
       <div class="modal-header">
-        <h3>공정실적 처리 (Lot_Process_Run)</h3>
-        <button class="modal-close" data-close="modal-lot-run">×</button>
+        <h2>공정실적 처리 (Lot_Process_Run)</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-goto="lots">LOT 목록</button>
       </div>
-      <form id="lot-run-form" class="form-stack">
-        <input id="lr-lot" type="hidden" />
-        <input id="lr-seq" type="hidden" />
-        <input id="lr-routing-no" type="hidden" />
-        <input id="lr-process-type" type="hidden" />
+      <div class="lot-process-lookup">
         <div class="form-field">
-          <label>LOT / 현재공정</label>
-          <input id="lr-label" type="text" readonly />
+          <label for="lr-lookup-lot">Lot번호</label>
+          <input id="lr-lookup-lot" type="text" autocomplete="off" placeholder="Lot번호 입력" />
         </div>
+        <button type="button" id="btn-lr-lookup" class="btn btn-primary">조회</button>
+      </div>
+      <div id="lr-process-content" class="hidden">
+        <article class="panel lot-process-summary">
+          <div class="panel-header">
+            <h2>LOT 전체 정보</h2>
+          </div>
+          <div id="lr-lot-summary" class="lot-info-grid"></div>
+        </article>
+        <form id="lot-run-form" class="form-stack">
+          <input id="lr-lot" type="hidden" />
+          <input id="lr-seq" type="hidden" />
+          <input id="lr-routing-no" type="hidden" />
+          <input id="lr-process-type" type="hidden" />
+          <div class="lot-process-columns">
+            <article class="panel">
+              <div class="panel-header">
+                <h2>관리번호 정보</h2>
+              </div>
+              <div id="lr-management-info" class="management-info-list"></div>
+            </article>
+            <article class="panel">
+              <div class="panel-header">
+                <h2>설비 및 작업자</h2>
+              </div>
+              <div class="form-field">
+                <label for="lr-machine">설비코드</label>
+                <select id="lr-machine"></select>
+              </div>
+              <div class="form-field">
+                <label for="lr-user">작업자 *</label>
+                <select id="lr-user" required>
+                  <option value="">직원 선택</option>
+                </select>
+              </div>
 
-        <!-- 검사공정 전용: 검사실적 먼저 입력 (dbo.SpecResult) -->
-        <div id="lr-spec-section" class="spec-entry-box hidden">
-          <div class="spec-entry-header">
-            <div>
-              <strong>1단계 · 검사실적 입력 (dbo.SpecResult)</strong>
-              <span id="lr-spec-summary-badge" class="badge spec-badge-pending">미입력</span>
+              <!-- 검사공정 전용: 검사실적 먼저 입력 (dbo.SpecResult) -->
+              <div id="lr-spec-section" class="spec-entry-box hidden">
+                <div class="spec-entry-header">
+                  <div>
+                    <strong>1단계 · 검사실적 입력 (dbo.SpecResult)</strong>
+                    <span id="lr-spec-summary-badge" class="badge spec-badge-pending">미입력</span>
+                  </div>
+                  <button type="button" id="btn-lr-save-spec" class="btn btn-success btn-xs">검사실적 저장</button>
+                </div>
+                <p id="lr-spec-hint" class="spec-entry-hint">
+                  검사공정입니다. 검사실적을 먼저 입력·저장한 뒤 아래 [실적 처리]를 진행하세요. (NG 판정 시 재작업 공정 이동)
+                </p>
+                <div id="lr-spec-body" class="table-wrap"></div>
+              </div>
+
+              <div id="lr-step2-label" class="spec-step-title hidden">2단계 · 공정실적 및 불량 입력 (Lot_Process_Run)</div>
+              <div class="form-field">
+                <div class="spec-entry-header">
+                  <label style="margin:0;">불량코드 입력 (기본 5행 · 모두 입력 시 자동 추가 · 수량 0은 저장 제외)</label>
+                  <span id="lr-defect-total" class="badge badge-idle">불량 합계: 0</span>
+                </div>
+                <div class="table-wrap">
+                  <table class="spec-entry-table" id="lr-defect-table">
+                    <thead>
+                      <tr>
+                        <th style="width:42px;text-align:center;">#</th>
+                        <th>불량코드 (Defect)</th>
+                        <th style="width:120px;">불량 수량</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lr-defect-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </article>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-goto="lots">취소</button>
+            <button type="submit" id="btn-lr-submit" class="btn btn-primary">실적 처리</button>
+          </div>
+        </form>
+      </div>
+    </article>
+  </section>
+
+  <!-- LOT 중지 화면 (실적 처리와 동일 구성) -->
+  <section id="view-lot-stop" class="view">
+    <article id="modal-lot-stop-card" class="panel lot-action-card">
+      <div class="modal-header">
+        <h2>LOT 중지 (LotStop_Stop)</h2>
+        <button type="button" class="btn btn-secondary btn-xs" data-goto="lots">LOT 목록</button>
+      </div>
+      <div class="lot-process-lookup">
+        <div class="form-field">
+          <label for="ls-lookup-lot">Lot번호</label>
+          <input id="ls-lookup-lot" type="text" autocomplete="off" placeholder="Lot번호 입력" />
+        </div>
+        <button type="button" id="btn-ls-lookup" class="btn btn-primary">조회</button>
+      </div>
+      <div id="ls-stop-content" class="hidden">
+        <article class="panel lot-process-summary">
+          <div class="panel-header">
+            <h2>LOT 전체 정보</h2>
+          </div>
+          <div id="ls-lot-summary" class="lot-info-grid"></div>
+        </article>
+        <form id="lot-stop-form" class="form-stack">
+          <input id="ls-lot" type="hidden" />
+          <input id="ls-seq" type="hidden" />
+          <input id="ls-active-stop-id" type="hidden" />
+          <div class="lot-process-columns">
+            <article class="panel">
+              <div class="panel-header">
+                <h2>관리번호 정보</h2>
+              </div>
+              <div id="ls-management-info" class="management-info-list"></div>
+            </article>
+            <div class="lot-stop-stack">
+              <article id="ls-stop-info-panel" class="panel">
+                <div class="panel-header">
+                  <h2 id="ls-stop-panel-title">중지 정보 입력</h2>
+                  <span id="ls-stop-state-badge" class="badge badge-idle hidden">중지</span>
+                </div>
+                <div id="ls-status-notice" class="spec-entry-box lot-stop-notice hidden">
+                  <div class="spec-entry-header">
+                    <strong id="ls-notice-title">현재 중지 중인 LOT입니다.</strong>
+                    <span id="ls-notice-badge" class="badge badge-stopped">중지</span>
+                  </div>
+                  <p id="ls-notice-hint" class="spec-entry-hint"></p>
+                </div>
+                <div class="form-field">
+                  <label for="ls-alarm">알람코드 *</label>
+                  <select id="ls-alarm" required>
+                    <option value="">알람 선택</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="ls-user" id="ls-user-label">작업자 *</label>
+                  <select id="ls-user" required>
+                    <option value="">직원 선택</option>
+                  </select>
+                </div>
+                <div id="ls-stop-time-field" class="form-field hidden">
+                  <label for="ls-stop-time">중지일시</label>
+                  <input id="ls-stop-time" type="text" readonly class="mono" />
+                </div>
+                <div class="form-field">
+                  <label for="ls-reason">중지사유 (5글자 이상) *</label>
+                  <textarea id="ls-reason" rows="3" minlength="5" placeholder="예: 기판 출력 불량으로 일시 중지" required></textarea>
+                </div>
+              </article>
+
+              <!-- 중지된 LOT 조회 시 아래쪽에 표시되는 해제 정보 입력 -->
+              <article id="ls-release-panel" class="panel lot-stop-release-panel hidden">
+                <div class="panel-header">
+                  <h2>해제 정보 입력 (LotStop_Release)</h2>
+                  <span id="ls-release-stop-badge" class="badge badge-stopped">StopID -</span>
+                </div>
+                <div class="form-field">
+                  <label for="ls-release-user">해제 작업자 *</label>
+                  <select id="ls-release-user">
+                    <option value="">직원 선택</option>
+                  </select>
+                </div>
+                <div class="form-field">
+                  <label for="ls-release-reason">해제 사유 *</label>
+                  <textarea id="ls-release-reason" rows="3" placeholder="예: 조치 완료 후 해제"></textarea>
+                </div>
+              </article>
             </div>
-            <button type="button" id="btn-lr-save-spec" class="btn btn-success btn-xs">검사실적 저장</button>
           </div>
-          <p id="lr-spec-hint" class="spec-entry-hint">
-            검사공정입니다. 검사실적을 먼저 입력·저장한 뒤 아래 [실적 처리]를 진행하세요. (NG 판정 시 재작업 공정 이동)
-          </p>
-          <div id="lr-spec-body" class="table-wrap"></div>
-        </div>
-
-        <div id="lr-step2-label" class="spec-step-title hidden">2단계 · 공정실적 및 불량 입력 (Lot_Process_Run)</div>
-        <div class="form-row-2">
-          <div class="form-field">
-            <label for="lr-machine">설비코드 (설비사용공정 시)</label>
-            <select id="lr-machine"></select>
+          <div class="modal-actions">
+            <button type="button" class="btn btn-secondary" data-goto="lots">취소</button>
+            <button type="submit" id="btn-ls-submit" class="btn btn-danger">중지 실행</button>
+            <button type="button" id="btn-ls-release" class="btn btn-success hidden">중지 해제</button>
           </div>
-          <div class="form-field">
-            <label for="lr-user">작업자 *</label>
-            <input id="lr-user" type="text" value="김정연" required />
-          </div>
-        </div>
-        <div class="form-field">
-          <div class="spec-entry-header">
-            <label style="margin:0;">불량코드 입력 (기본 5행 · 모두 입력 시 자동 추가 · 수량 0은 저장 제외)</label>
-            <span id="lr-defect-total" class="badge badge-idle">불량 합계: 0</span>
+        </form>
+        <article class="panel lot-stop-history">
+          <div class="panel-header">
+            <h2>중지 / 해제 이력 <span id="ls-history-count" class="count-pill">0건</span></h2>
           </div>
           <div class="table-wrap">
-            <table class="spec-entry-table" id="lr-defect-table">
+            <table>
               <thead>
                 <tr>
-                  <th style="width:42px;text-align:center;">#</th>
-                  <th>불량코드 (Defect)</th>
-                  <th style="width:120px;">불량 수량</th>
+                  <th style="width:72px;">StopID</th>
+                  <th style="width:60px;">Seq</th>
+                  <th style="min-width:140px;">알람코드</th>
+                  <th style="width:76px;">상태</th>
+                  <th style="min-width:180px;">중지사유</th>
+                  <th style="width:96px;">중지작업자</th>
+                  <th style="width:145px;">중지일시</th>
+                  <th style="min-width:160px;">해제사유</th>
+                  <th style="width:96px;">해제작업자</th>
                 </tr>
               </thead>
-              <tbody id="lr-defect-tbody"></tbody>
+              <tbody id="ls-history-tbody"></tbody>
             </table>
           </div>
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-close="modal-lot-run">취소</button>
-          <button type="submit" id="btn-lr-submit" class="btn btn-primary">실적 처리</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- LOT 중지 모달 -->
-  <div id="modal-lot-stop" class="modal hidden" role="dialog" aria-modal="true">
-    <div class="modal-card">
-      <div class="modal-header">
-        <h3>LOT 중지 (LotStop_Stop)</h3>
-        <button class="modal-close" data-close="modal-lot-stop">×</button>
+        </article>
       </div>
-      <form id="lot-stop-form" class="form-stack">
-        <input id="ls-lot" type="hidden" />
-        <input id="ls-seq" type="hidden" />
-        <div class="form-field">
-          <label for="ls-alarm">알람코드 *</label>
-          <select id="ls-alarm" required></select>
-        </div>
-        <div class="form-field">
-          <label for="ls-reason">중지사유 (5글자 이상) *</label>
-          <textarea id="ls-reason" rows="2" minlength="5" placeholder="예: 기판 출력 불량으로 일시 중지" required></textarea>
-        </div>
-        <div class="form-field">
-          <label for="ls-user">작업자 *</label>
-          <input id="ls-user" type="text" value="이승훈" required />
-        </div>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-close="modal-lot-stop">취소</button>
-          <button type="submit" class="btn btn-primary">중지 실행</button>
-        </div>
-      </form>
-    </div>
-  </div>
+    </article>
+  </section>
 
   <!-- 설비 중지 모달 -->
   <div id="modal-machine-stop" class="modal hidden" role="dialog" aria-modal="true">
@@ -1464,8 +1654,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-1"></script>
-  <script src="/static/js/app.js?v=20270102-3"></script>
+  <script src="/static/js/api.js?v=20270102-3"></script>
+  <script src="/static/js/app.js?v=20270102-20"></script>
 </body>
 
 </html>

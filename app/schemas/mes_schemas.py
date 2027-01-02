@@ -117,6 +117,7 @@ class EmployeeBulkSaveRequest(BaseModel):
 # ---------- 라인 관리 (dbo.Line) ----------
 class LineSaveRequest(BaseModel):
     Line: int = Field(..., ge=1, le=32767)
+    Factory: int = Field(..., ge=1, le=32767)
     Name: str = Field(..., min_length=1, max_length=50)
     EventUser: str = Field("SYSTEM", max_length=50)
 

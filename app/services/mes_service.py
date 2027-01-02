@@ -271,6 +271,170 @@ def get_dashboard_summary(db: Session) -> dict:
     }
 
 
+def get_defect_rates(
+    db: Session,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    factory: int | None = None,
+    line: int | None = None,
+    process: int | None = None,
+) -> dict:
+    """기간별 공장별·라인별·공정별 불량율 집계 (완료 실적 Work='완료' 기준)."""
+    def _parse_date(val: str | None, fallback: date) -> date:
+        if not val:
+            return fallback
+        try:
+            return date.fromisoformat(val.strip()[:10])
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"올바르지 않은 날짜 형식입니다: {val} (YYYY-MM-DD)")
+
+    today = date.today()
+    s_date = _parse_date(start_date, today - timedelta(days=29)) if start_date else None
+    e_date = _parse_date(end_date, today) if end_date else None
+    if s_date and e_date and s_date > e_date:
+        raise HTTPException(status_code=400, detail="시작일이 종료일보다 클 수 없습니다.")
+
+    factories = {f.Factory: f.Name for f in db.query(Factory).all()}
+    lines = {ln.Line: (ln.Factory, ln.Name) for ln in db.query(Line).all()}
+    procs = {p.Process: (p.Name, p.Type) for p in db.query(Process).all()}
+
+    q = (
+        db.query(
+            ProcessResult.Lot,
+            ProcessResult.Process,
+            ProcessResult.InputQty,
+            ProcessResult.DefectQty,
+            ProcessResult.ResultQty,
+            ProcessResult.FinishTime,
+            Lot.Factory,
+            Lot.Line,
+        )
+        .join(Lot, ProcessResult.Lot == Lot.Lot)
+        .filter(ProcessResult.Work == "완료")
+    )
+    if s_date:
+        q = q.filter(ProcessResult.FinishTime >= datetime.combine(s_date, datetime.min.time()))
+    if e_date:
+        q = q.filter(ProcessResult.FinishTime < datetime.combine(e_date + timedelta(days=1), datetime.min.time()))
+    if factory is not None:
+        q = q.filter(Lot.Factory == factory)
+    if line is not None:
+        q = q.filter(Lot.Line == line)
+    if process is not None:
+        q = q.filter(ProcessResult.Process == process)
+
+    rows = q.all()
+
+    def _new_bucket() -> dict:
+        return {"lots": set(), "input": 0, "defect": 0, "good": 0, "records": 0}
+
+    def _calc_rate(defect: int, inp: int) -> float:
+        return round((defect / inp) * 100.0, 2) if inp > 0 else 0.0
+
+    total_lots: set[str] = set()
+    total_input = 0
+    total_defect = 0
+    total_good = 0
+    by_factory: dict[int, dict] = {}
+    by_line: dict[tuple[int, int], dict] = {}
+    by_process: dict[int, dict] = {}
+
+    for lot_id, proc_code, inp_qty, def_qty, res_qty, _finish_time, fac_code, line_code in rows:
+        inp = int(inp_qty or 0)
+        dft = int(def_qty or 0)
+        good = int(res_qty if res_qty is not None else max(inp - dft, 0))
+
+        total_lots.add(lot_id)
+        total_input += inp
+        total_defect += dft
+        total_good += good
+
+        fb = by_factory.setdefault(fac_code, _new_bucket())
+        fb["lots"].add(lot_id)
+        fb["input"] += inp
+        fb["defect"] += dft
+        fb["good"] += good
+        fb["records"] += 1
+
+        lb = by_line.setdefault((fac_code, line_code), _new_bucket())
+        lb["lots"].add(lot_id)
+        lb["input"] += inp
+        lb["defect"] += dft
+        lb["good"] += good
+        lb["records"] += 1
+
+        pb = by_process.setdefault(proc_code, _new_bucket())
+        pb["lots"].add(lot_id)
+        pb["input"] += inp
+        pb["defect"] += dft
+        pb["good"] += good
+        pb["records"] += 1
+
+    factory_list = [
+        {
+            "Factory": code,
+            "FactoryName": factories.get(code, f"공장 {code}"),
+            "Records": b["records"],
+            "LotCount": len(b["lots"]),
+            "InputQty": b["input"],
+            "DefectQty": b["defect"],
+            "GoodQty": b["good"],
+            "DefectRate": _calc_rate(b["defect"], b["input"]),
+        }
+        for code, b in by_factory.items()
+    ]
+    factory_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Factory"]))
+
+    line_list = [
+        {
+            "Factory": fac_code,
+            "FactoryName": factories.get(fac_code, f"공장 {fac_code}"),
+            "Line": line_code,
+            "LineName": lines.get(line_code, (fac_code, f"라인 {line_code}"))[1],
+            "Records": b["records"],
+            "LotCount": len(b["lots"]),
+            "InputQty": b["input"],
+            "DefectQty": b["defect"],
+            "GoodQty": b["good"],
+            "DefectRate": _calc_rate(b["defect"], b["input"]),
+        }
+        for (fac_code, line_code), b in by_line.items()
+    ]
+    line_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Factory"], x["Line"]))
+
+    process_list = [
+        {
+            "Process": proc_code,
+            "ProcessName": procs.get(proc_code, (f"공정 {proc_code}", ""))[0],
+            "ProcessType": procs.get(proc_code, (f"공정 {proc_code}", ""))[1],
+            "Records": b["records"],
+            "LotCount": len(b["lots"]),
+            "InputQty": b["input"],
+            "DefectQty": b["defect"],
+            "GoodQty": b["good"],
+            "DefectRate": _calc_rate(b["defect"], b["input"]),
+        }
+        for proc_code, b in by_process.items()
+    ]
+    process_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Process"]))
+
+    return {
+        "start_date": s_date.isoformat() if s_date else "",
+        "end_date": e_date.isoformat() if e_date else "",
+        "summary": {
+            "total_records": len(rows),
+            "total_lots": len(total_lots),
+            "input_qty": total_input,
+            "defect_qty": total_defect,
+            "good_qty": total_good,
+            "defect_rate": _calc_rate(total_defect, total_input),
+        },
+        "by_factory": factory_list,
+        "by_line": line_list,
+        "by_process": process_list,
+    }
+
+
 def list_input_plans(db: Session, start_date: str | None = None, end_date: str | None = None) -> list[dict]:
     query = db.query(InputPlan)
     if start_date:
@@ -343,6 +507,11 @@ def save_input_plan(db: Session, payload: InputPlanSaveRequest) -> dict:
 
 
 def create_lots(db: Session, payload: LotCreateRequest) -> dict:
+    line = db.query(Line).filter(Line.Line == payload.Line).first()
+    if not line:
+        raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+    if line.Factory != payload.Factory:
+        raise HTTPException(status_code=400, detail=f"선택한 라인은 공장 {line.Factory} 소속입니다. [Line = {payload.Line}]")
     if _is_mssql():
         _exec_sp(
             db,
@@ -949,6 +1118,8 @@ def delete_factory(db: Session, factory_code: int) -> dict:
     existing = db.query(Factory).filter(Factory.Factory == factory_code).first()
     if not existing:
         raise HTTPException(status_code=404, detail=f"삭제할 공장코드가 없습니다. [Factory = {factory_code}]")
+    if db.query(Line).filter(Line.Factory == factory_code).first():
+        raise HTTPException(status_code=400, detail=f"공장 {factory_code}에 소속된 라인이 있어 삭제할 수 없습니다.")
     db.delete(existing)
     db.commit()
     return {"ok": True, "Factory": factory_code, "message": f"공장 {factory_code} 삭제 완료"}
@@ -960,10 +1131,13 @@ def save_line(db: Session, payload: LineSaveRequest) -> dict:
     name = payload.Name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="라인명(Name)을 입력하세요.")
+    if not db.query(Factory).filter(Factory.Factory == payload.Factory).first():
+        raise HTTPException(status_code=400, detail=f"공장코드 지정 오류[Factory = {payload.Factory}]")
     line = db.query(Line).filter(Line.Line == payload.Line).first()
     if line is None:
-        line = Line(Line=payload.Line)
+        line = Line(Line=payload.Line, Factory=payload.Factory)
         db.add(line)
+    line.Factory = payload.Factory
     line.Name = name
     line.EventTime = now
     line.EventUser = payload.EventUser.strip() or "SYSTEM"
@@ -1532,8 +1706,12 @@ def save_warehouse(db: Session, payload: WhereHouseSaveRequest) -> dict:
         raise HTTPException(status_code=400, detail="창고코드, 창고명, 창고유형을 모두 입력하세요.")
     if payload.Factory != 0 and not db.query(Factory).filter(Factory.Factory == payload.Factory).first():
         raise HTTPException(status_code=400, detail=f"공장코드가 없습니다. [Factory = {payload.Factory}]")
-    if payload.Line != 0 and not db.query(Line).filter(Line.Line == payload.Line).first():
-        raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+    if payload.Line != 0:
+        line = db.query(Line).filter(Line.Line == payload.Line).first()
+        if not line:
+            raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+        if line.Factory != payload.Factory:
+            raise HTTPException(status_code=400, detail=f"선택한 라인은 공장 {line.Factory} 소속입니다. [Line = {payload.Line}]")
 
     now = datetime.now()
     existing = db.query(WhereHouse).filter(WhereHouse.WhereHouse == code).first()
@@ -2066,9 +2244,10 @@ def list_management_specs(
         q = q.filter(ManagementSpec.Process == process)
     rows = q.order_by(ManagementSpec.Process.asc(), ManagementSpec.Spec.asc()).all()
 
-    if not rows and include_template and process is None:
+    if include_template and process is None:
         now = datetime.now()
-        return [
+        existing_specs = {r.Spec for r in rows}
+        template_rows = [
             {
                 "Management": mgmt,
                 "Process": 0,
@@ -2085,9 +2264,12 @@ def list_management_specs(
                 "IsTemplate": True,
             }
             for s in db.query(Spec).order_by(Spec.Spec.asc()).all()
+            if s.Spec not in existing_specs
         ]
+    else:
+        template_rows = []
 
-    return [
+    result = [
         {
             "Management": r.Management,
             "Process": r.Process,
@@ -2105,6 +2287,9 @@ def list_management_specs(
         }
         for r in rows
     ]
+    result.extend(template_rows)
+    result.sort(key=lambda r: (r["Process"], r["Spec"]))
+    return result
 
 
 def _resolve_management_field(spec_code: int, spec_name: str) -> str | None:
@@ -2333,10 +2518,10 @@ def seed_sqlite_demo_data(db: Session) -> None:
         Factory(Factory=3, Name="부산1공장", EventTime=now, EventUser="이승훈"),
     ])
     db.add_all([
-        Line(Line=11, Name="수원1공장1Line", EventTime=now, EventUser="이승훈"),
-        Line(Line=12, Name="수원1공장2Line", EventTime=now, EventUser="이승훈"),
-        Line(Line=21, Name="수원2공장1Line", EventTime=now, EventUser="이승훈"),
-        Line(Line=31, Name="부산1공장1Line", EventTime=now, EventUser="이승훈"),
+        Line(Line=11, Factory=1, Name="수원1공장1Line", EventTime=now, EventUser="이승훈"),
+        Line(Line=12, Factory=1, Name="수원1공장2Line", EventTime=now, EventUser="이승훈"),
+        Line(Line=21, Factory=2, Name="수원2공장1Line", EventTime=now, EventUser="이승훈"),
+        Line(Line=31, Factory=3, Name="부산1공장1Line", EventTime=now, EventUser="이승훈"),
     ])
     db.add_all([
         Employee(Employee=1, Name="이승훈", Process=0, Status="정상", EventTime=now, EventUser="이승훈"),

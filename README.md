@@ -25,6 +25,17 @@
 .\.venv\Scripts\Activate.ps1                                                                                        
 python -c "import pyodbc; print(pyodbc.drivers())"
 ```
+
+## TESTDB SQL 구조 편집
+
+TESTDB의 테이블 및 저장 프로시저 정의를 객체별 파일로 관리하려면 [`database/testdb_snapshot`](database/testdb_snapshot/README.md)을 사용합니다. 테이블은 `tables/<schema>/`, 저장 프로시저는 `stored_procedures/<schema>/`에 있으며, 다시 읽어 갱신할 때는 `.env`가 TESTDB를 가리키는지 확인한 뒤 다음 명령을 실행합니다.
+
+```powershell
+.\.venv\Scripts\python.exe database\export_testdb_schema.py
+```
+
+내보내기 스크립트는 TESTDB 메타데이터만 조회하며, DB 데이터나 스키마를 수정하지 않습니다.
+
 ## 최초 실행 방법
 
 ```powershell

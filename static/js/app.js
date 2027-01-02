@@ -5,12 +5,17 @@ const VIEW_META = {
   erd: { title: "ERD", subtitle: "데이터베이스 테이블, 컬럼, 키 관계" },
   dashboard: { title: "생산 대시보드", subtitle: "MESDB 투입계획, LOT 공정 진행, 설비 가동 현황 요약" },
   plans: { title: "투입계획 관리", subtitle: "InputPlan 수립 및 LOT 생성 (dbo.InputPlan_Save / dbo.Lot_Create)" },
-  lots: { title: "LOT 추적 · 공정실적", subtitle: "LOT 상태, 공정실적 처리(Lot_Process_Run), 중지/해제" },
+  "lot-creation": { title: "LOT 생성", subtitle: "잔량이 있는 투입계획을 선택하여 dbo.Lot_Create 실행" },
+  lots: { title: "LOT 목록", subtitle: "LOT 상태, 공정 위치 및 제어" },
+  "lot-process": { title: "실적 처리", subtitle: "선택 LOT의 검사 및 공정 실적 입력" },
+  "lot-stop": { title: "LOT 중지", subtitle: "선택 LOT의 중지 사유 및 알람 등록" },
+  "process-results": { title: "최근 공정실적 이력", subtitle: "최근 완료된 공정실적 (dbo.ProcessResult)" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   warehouses: { title: "창고 관리 (dbo.WhereHouse)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   "material-move": { title: "자재이동 (dbo.MaterialMove)", subtitle: "이동전/이동후 창고 및 대상기종 선택 · BOM 자재 이동 (dbo.MaterialMove_Moving)" },
+  "material-move-history": { title: "최근 자재이동 이력", subtitle: "최근 처리된 자재이동 이력 (dbo.MaterialMove)" },
   bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
   "management-specs": { title: "기종별 사양입력 (dbo.ManagementSpec)", subtitle: "기종정보 및 사양값 지정 (SP: ManagementSpec_Select / Save / Delete)" },
   specs: { title: "사양 기준정보 (dbo.Spec)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
@@ -29,12 +34,17 @@ const TAB_LABELS = {
   erd: "ERD",
   dashboard: "대시보드",
   plans: "투입계획",
-  lots: "LOT 추적·실적",
+  "lot-creation": "LOT 생성",
+  lots: "LOT 목록",
+  "lot-process": "실적 처리",
+  "lot-stop": "LOT 중지",
+  "process-results": "공정실적 이력",
   machines: "설비 모니터링",
   inventory: "창고별 자재재고",
   materials: "자재 관리",
   warehouses: "창고 관리",
   "material-move": "자재이동",
+  "material-move-history": "자재이동 이력",
   bom: "관리번호별 BOM",
   "management-specs": "기종별 사양입력",
   specs: "사양 기준정보",
@@ -67,6 +77,11 @@ let openTabs = [];
 let activeTabId = null;
 let tabSeqCounter = 1;
 let currentView = "dashboard";
+let selectedLotCreationPlanId = null;
+let lotCreationPlans = [];
+let lotCreationLines = [];
+let lotCreationFactories = [];
+let lotCreationLots = [];
 let erdData = null;
 let erdZoom = 1;
 let mermaidReady = false;
@@ -134,7 +149,7 @@ function saveActiveTabFilters() {
   const tab = openTabs.find((t) => t.id === activeTabId);
   if (!tab) return;
   const ids = TAB_FILTER_IDS[tab.viewName] || [];
-  tab.filters = {};
+  tab.filters = Object.fromEntries(Object.entries(tab.filters || {}).filter(([key]) => key.startsWith("_")));
   ids.forEach((id) => {
     const el = document.getElementById(id);
     if (el) tab.filters[id] = el.value;
@@ -287,6 +302,13 @@ function closeAllTabs() {
 }
 
 async function switchView(viewName) {
+  if (viewName === "lots") {
+    const existingLotsTab = openTabs.find((tab) => tab.viewName === "lots");
+    if (existingLotsTab) {
+      await activateTab(existingLotsTab.id);
+      return;
+    }
+  }
   await openTab(viewName);
 }
 
@@ -297,12 +319,17 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "dashboard") await loadDashboard();
     if (currentView === "erd") await loadErd();
     if (currentView === "plans") await loadPlans();
+    if (currentView === "lot-creation") await loadLotCreationView();
     if (currentView === "lots") await loadLots();
+    if (currentView === "lot-process") await loadLotProcessView(preferredFilters._lotProcessContext);
+    if (currentView === "lot-stop") await loadLotStopView(preferredFilters._lotStopContext);
+    if (currentView === "process-results") await loadProcessResultHistory();
     if (currentView === "machines") await loadMachines();
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
     if (currentView === "warehouses") await warehouseSheet.load();
     if (currentView === "material-move") await loadMaterialMoveView();
+    if (currentView === "material-move-history") await loadMaterialMoveHistoryView();
     if (currentView === "bom") await loadBomSheet(preferredFilters["bom-mgmt-filter"]);
     if (currentView === "management-specs") await loadManagementSpecView(preferredFilters["mspec-mgmt-select"]);
     if (currentView === "specs") await specSheet.load();
@@ -557,6 +584,51 @@ function renderRoutingProcessDiagram(rows) {
   }, 100);
 }
 
+function renderDailyXAxisChart(target, dates, series, kind, emptyText) {
+  if (!dates.length || !series.length) {
+    target.innerHTML = `<div class="empty-state">${emptyText}</div>`;
+    return;
+  }
+  const totals = dates.map((_, dateIdx) =>
+    series.reduce((sum, item) => sum + (Number(item.data?.[dateIdx]) || 0), 0)
+  );
+  const maxTotal = Math.max(...totals, 1);
+  const colors = ["#2563eb", "#0f766e", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#4f46e5", "#65a30d", "#c026d3", "#475569"];
+  const getCode = (item) => kind === "management" ? item.management : item.process;
+  target.innerHTML = `
+    <div class="daily-input-legend">
+      ${series.map((item, idx) => `
+        <span class="daily-input-legend-item" title="${escapeHtml(getCode(item))}">
+          <i style="background:${colors[idx % colors.length]}"></i>
+          ${escapeHtml(item.name)} <span class="mono">(${escapeHtml(getCode(item))})</span>
+        </span>`).join("")}
+    </div>
+    <div class="daily-date-chart-scroll">
+      <div class="daily-date-chart" role="img" aria-label="일자별 ${kind === "management" ? "기종 투입량" : "공정 생산실적"}">
+        ${dates.map((day, dateIdx) => {
+    const total = totals[dateIdx];
+    const segments = series.map((item, idx) => {
+      const qty = Number(item.data?.[dateIdx]) || 0;
+      if (qty <= 0) return "";
+      const code = getCode(item);
+      const goodQty = Number(item.good?.[dateIdx]) || 0;
+      const defectQty = Number(item.defect?.[dateIdx]) || 0;
+      const detail = kind === "management"
+        ? `${item.name} (${code}): ${qty.toLocaleString()} EA`
+        : `${item.name} (${code}): ${qty.toLocaleString()} EA, 양품 ${goodQty.toLocaleString()} / 불량 ${defectQty.toLocaleString()}`;
+      return `<div class="daily-date-segment" style="height:${(qty / maxTotal) * 100}%;background:${colors[idx % colors.length]}" title="${escapeHtml(day)} · ${escapeHtml(detail)}"></div>`;
+    }).join("");
+    return `<div class="daily-date-column">
+            <strong class="daily-date-total">${total.toLocaleString()}</strong>
+            <div class="daily-date-bar">${segments}</div>
+            <span class="daily-date-label mono">${escapeHtml(day.slice(5).replace("-", "/"))}</span>
+          </div>`;
+  }).join("")}
+      </div>
+      <div class="daily-date-axis-title">일자</div>
+    </div>`;
+}
+
 async function loadDashboard() {
   const data = await api.getDashboard();
   const kpi = data.kpi;
@@ -604,86 +676,22 @@ async function loadDashboard() {
       </div>`).join("");
   }
 
-  const dailyInputEl = document.getElementById("daily-input-chart");
   const dailyInput = data.daily_input_stats || { dates: [], series: [] };
-  const dailyDates = dailyInput.dates || [];
-  const dailySeries = dailyInput.series || [];
-  const dailyTotals = dailyDates.map((_, dateIdx) =>
-    dailySeries.reduce((sum, series) => sum + (Number(series.data?.[dateIdx]) || 0), 0)
+  renderDailyXAxisChart(
+    document.getElementById("daily-input-chart"),
+    dailyInput.dates || [],
+    dailyInput.series || [],
+    "management",
+    "최근 14일간 투입 데이터가 없습니다.",
   );
-  const dailyMax = Math.max(...dailyTotals, 1);
-  const chartColors = ["#2563eb", "#0f766e", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#4f46e5", "#65a30d", "#c026d3", "#475569"];
-  if (!dailyDates.length || !dailySeries.length) {
-    dailyInputEl.innerHTML = `<div class="empty-state">최근 14일간 투입 데이터가 없습니다.</div>`;
-  } else {
-    dailyInputEl.innerHTML = `
-      <div class="daily-input-legend">
-        ${dailySeries.map((series, seriesIdx) => `
-          <span class="daily-input-legend-item" title="${escapeHtml(series.management)}">
-            <i style="background:${chartColors[seriesIdx % chartColors.length]}"></i>
-            ${escapeHtml(series.name)} <span class="mono">(${escapeHtml(series.management)})</span>
-          </span>`).join("")}
-      </div>
-      <div class="daily-input-rows">
-        ${dailyDates.map((day, dateIdx) => {
-          const total = dailyTotals[dateIdx];
-          const segments = dailySeries.map((series, seriesIdx) => {
-            const qty = Number(series.data?.[dateIdx]) || 0;
-            if (!qty) return "";
-            const width = (qty / dailyMax) * 100;
-            const label = `${series.name} (${series.management}): ${qty.toLocaleString()} EA`;
-            return `<div class="daily-input-segment" title="${escapeHtml(day)} · ${escapeHtml(label)}" style="width:${width}%;background:${chartColors[seriesIdx % chartColors.length]}">${width >= 9 ? `<span>${qty.toLocaleString()}</span>` : ""}</div>`;
-          }).join("");
-          return `
-            <div class="daily-input-row">
-              <span class="daily-input-date mono">${escapeHtml(day.slice(5).replace("-", "/"))}</span>
-              <div class="daily-input-track">${segments}</div>
-              <strong class="daily-input-total">${total.toLocaleString()} EA</strong>
-            </div>`;
-        }).join("")}
-      </div>`;
-  }
-
-  const dailyProcessEl = document.getElementById("daily-process-chart");
   const dailyProcess = data.daily_process_stats || { dates: [], series: [] };
-  const processDates = dailyProcess.dates || [];
-  const processSeries = dailyProcess.series || [];
-  const processTotals = processDates.map((_, dateIdx) =>
-    processSeries.reduce((sum, series) => sum + (Number(series.data?.[dateIdx]) || 0), 0)
+  renderDailyXAxisChart(
+    document.getElementById("daily-process-chart"),
+    dailyProcess.dates || [],
+    dailyProcess.series || [],
+    "process",
+    "최근 14일간 공정실적 데이터가 없습니다.",
   );
-  const processMax = Math.max(...processTotals, 1);
-  if (!processDates.length || !processSeries.length) {
-    dailyProcessEl.innerHTML = `<div class="empty-state">최근 14일간 공정실적 데이터가 없습니다.</div>`;
-  } else {
-    dailyProcessEl.innerHTML = `
-      <div class="daily-input-legend">
-        ${processSeries.map((series, seriesIdx) => `
-          <span class="daily-input-legend-item" title="공정 ${escapeHtml(series.process)}">
-            <i style="background:${chartColors[seriesIdx % chartColors.length]}"></i>
-            ${escapeHtml(series.name)} <span class="mono">(${escapeHtml(series.process)})</span>
-          </span>`).join("")}
-      </div>
-      <div class="daily-input-rows">
-        ${processDates.map((day, dateIdx) => {
-          const total = processTotals[dateIdx];
-          const segments = processSeries.map((series, seriesIdx) => {
-            const qty = Number(series.data?.[dateIdx]) || 0;
-            if (!qty) return "";
-            const goodQty = Number(series.good?.[dateIdx]) || 0;
-            const defectQty = Number(series.defect?.[dateIdx]) || 0;
-            const width = (qty / processMax) * 100;
-            const label = `${series.name} (${series.process}): ${qty.toLocaleString()} EA, 양품 ${goodQty.toLocaleString()} / 불량 ${defectQty.toLocaleString()}`;
-            return `<div class="daily-input-segment" title="${escapeHtml(day)} · ${escapeHtml(label)}" style="width:${width}%;background:${chartColors[seriesIdx % chartColors.length]}">${width >= 9 ? `<span>${qty.toLocaleString()}</span>` : ""}</div>`;
-          }).join("");
-          return `
-            <div class="daily-input-row">
-              <span class="daily-input-date mono">${escapeHtml(day.slice(5).replace("-", "/"))}</span>
-              <div class="daily-input-track">${segments}</div>
-              <strong class="daily-input-total">${total.toLocaleString()} EA</strong>
-            </div>`;
-        }).join("")}
-      </div>`;
-  }
 }
 
 /* ---------- 2. 투입계획 ---------- */
@@ -702,13 +710,69 @@ async function loadPlans() {
           <td>${p.ResultQty.toLocaleString()}</td>
           <td><strong>${p.RemainQty.toLocaleString()}</strong></td>
           <td>${badge(p.Status)}</td>
-          <td>
-            ${p.RemainQty > 0
-        ? `<button class="btn btn-primary btn-xs" onclick="openLotCreateModal(${p.PlanID}, '${escapeHtml(p.Management)}', ${p.RemainQty}, ${p.LotSize})">LOT 생성</button>`
-        : "-"}
-          </td>
+          <td>${Number(p.RemainQty) > 0
+        ? `<button class="btn btn-primary btn-xs" onclick="openLotCreationScreen(${p.PlanID})">LOT 생성</button>`
+        : "-"}</td>
         </tr>`).join("")
     : `<tr><td colspan="10" class="empty-state">등록된 투입계획이 없습니다.</td></tr>`;
+}
+
+async function openLotCreationScreen(planId) {
+  selectedLotCreationPlanId = Number(planId);
+  await openTab("lot-creation", { customTitle: `LOT 생성 · 계획 ${planId}`, logKey: `PlanID=${planId}` });
+}
+
+async function loadLotCreationView() {
+  const [plans, factories, lines, lots] = await Promise.all([
+    api.getInputPlans(), api.getFactories(), api.getLines(), api.getLots(),
+  ]);
+  lotCreationPlans = plans.filter((plan) => Number(plan.RemainQty) > 0);
+  lotCreationFactories = factories;
+  lotCreationLines = lines;
+  lotCreationLots = lots;
+  const planSelect = document.getElementById("lc-plan-select");
+  const oldPlanId = planSelect.value;
+  const selectedPlanId = selectedLotCreationPlanId || Number(oldPlanId) || lotCreationPlans[0]?.PlanID || "";
+  selectedLotCreationPlanId = null;
+  planSelect.innerHTML = lotCreationPlans.length
+    ? lotCreationPlans.map((plan) => `<option value="${plan.PlanID}">PlanID ${plan.PlanID} · ${escapeHtml(plan.Management)} · 잔량 ${Number(plan.RemainQty).toLocaleString()}</option>`).join("")
+    : `<option value="">잔량이 있는 투입계획이 없습니다.</option>`;
+  planSelect.value = String(selectedPlanId);
+
+  const factorySelect = document.getElementById("lc-factory");
+  const oldFactory = factorySelect.value;
+  factorySelect.innerHTML = factories.map((factory) => `<option value="${factory.Factory}">${escapeHtml(factory.Name)} (${factory.Factory})</option>`).join("");
+  if (factories.some((factory) => String(factory.Factory) === oldFactory)) factorySelect.value = oldFactory;
+  document.getElementById("lot-create-form").querySelector('button[type="submit"]').disabled = !lotCreationPlans.length;
+  renderLotCreationPlanInfo();
+}
+
+function renderLotCreationPlanInfo() {
+  const planId = Number(document.getElementById("lc-plan-select").value);
+  const plan = lotCreationPlans.find((item) => Number(item.PlanID) === planId);
+  const info = document.getElementById("lc-plan-info");
+  const planIdInput = document.getElementById("lc-plan-id");
+  const countInput = document.getElementById("lc-max-qty");
+  if (!plan) {
+    planIdInput.value = "";
+    info.innerHTML = `<div class="empty-state">LOT을 생성할 수 있는 잔량이 있는 투입계획이 없습니다.</div>`;
+    countInput.value = "1";
+    updateLotCreateLines(lotCreationLines);
+    return;
+  }
+  planIdInput.value = plan.PlanID;
+  const lotSize = Number(plan.LotSize) || 0;
+  const maxLots = Math.max(1, Math.min(100, lotSize ? Math.ceil(Number(plan.RemainQty) / lotSize) : 1));
+  countInput.max = String(maxLots);
+  countInput.value = String(maxLots);
+  info.innerHTML = `
+    <div class="kpi-grid">
+      <div class="kpi-card"><div class="kpi-label">PlanID / 계획일</div><div class="kpi-value">${plan.PlanID}</div><div class="kpi-meta">${escapeHtml(plan.PlanDate)} · ${badge(plan.Status)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">관리번호 / 제품명</div><div class="kpi-value">${escapeHtml(plan.Management)}</div><div class="kpi-meta">${escapeHtml(plan.ManagementName)}</div></div>
+      <div class="kpi-card"><div class="kpi-label">계획수량 / 투입실적</div><div class="kpi-value">${Number(plan.PlanQty).toLocaleString()}</div><div class="kpi-meta">실적 ${Number(plan.ResultQty).toLocaleString()}</div></div>
+      <div class="kpi-card"><div class="kpi-label">잔량 / LOT당 수량</div><div class="kpi-value">${Number(plan.RemainQty).toLocaleString()}</div><div class="kpi-meta">LOT당 ${lotSize.toLocaleString()}</div></div>
+    </div>`;
+  updateLotCreateLines(lotCreationLines);
 }
 
 /* ---------- 3. LOT 추적 / 공정실적 ---------- */
@@ -718,15 +782,18 @@ async function syncLotFilterOptions() {
   const prevF = fSel.value;
   const prevL = lSel.value;
 
-  const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
+  const [factories, allLines] = await Promise.all([api.getFactories(), api.getLines()]);
   fSel.innerHTML =
     `<option value="">전체</option>` +
     factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)} (${f.Factory})</option>`).join("");
+  if (prevF && Array.from(fSel.options).some((o) => o.value === prevF)) fSel.value = prevF;
+  const lines = fSel.value
+    ? allLines.filter((line) => Number(line.Factory) === Number(fSel.value))
+    : allLines;
   lSel.innerHTML =
     `<option value="">전체</option>` +
     lines.map((ln) => `<option value="${ln.Line}">${escapeHtml(ln.Name)} (${ln.Line})</option>`).join("");
 
-  if (prevF && Array.from(fSel.options).some((o) => o.value === prevF)) fSel.value = prevF;
   if (prevL && Array.from(lSel.options).some((o) => o.value === prevL)) lSel.value = prevL;
 }
 
@@ -735,7 +802,7 @@ async function loadLots() {
   const factory = document.getElementById("lot-factory-filter").value;
   const line = document.getElementById("lot-line-filter").value;
   const status = document.getElementById("lot-status-filter").value;
-  const [lots, results] = await Promise.all([api.getLots(status, factory, line), api.getProcessResults(40)]);
+  const lots = await api.getLots(status, factory, line);
 
   document.getElementById("lot-tbody").innerHTML = lots.length
     ? lots.map((l) => {
@@ -745,7 +812,7 @@ async function loadLots() {
         actions.push(`<button class="btn btn-secondary btn-xs" onclick="openLotStopModal('${escapeHtml(l.Lot)}', ${l.Seq})">중지</button>`);
       }
       if (l.LotStatus === "중지" && l.ActiveStopID) {
-        actions.push(`<button class="btn btn-primary btn-xs" onclick="releaseLotAction(${l.ActiveStopID}, '${escapeHtml(l.Lot)}')">해제</button>`);
+        actions.push(`<button class="btn btn-success btn-xs" onclick="releaseLotAction(${l.ActiveStopID}, '${escapeHtml(l.Lot)}', ${l.Seq})">해제</button>`);
       }
       return `
           <tr>
@@ -761,6 +828,10 @@ async function loadLots() {
     }).join("")
     : `<tr><td colspan="8" class="empty-state">LOT가 없습니다.</td></tr>`;
 
+}
+
+async function loadProcessResultHistory() {
+  const results = await api.getProcessResults(40);
   document.getElementById("result-tbody").innerHTML = results.length
     ? results.map((r) => `
         <tr>
@@ -775,28 +846,18 @@ async function loadLots() {
     : `<tr><td colspan="7" class="empty-state">공정실적 이력이 없습니다.</td></tr>`;
 }
 
-async function releaseLotAction(stopId, lotId) {
-  const reason = window.prompt(`${lotId} 중지 해제 사유를 입력하세요:`, "조치 완료 후 해제");
-  if (!reason) return;
-  try {
-    await api.releaseLot({ StopID: stopId, ReleaseReason: reason, EventUser: "이승훈" });
-    toast(`${lotId} 중지가 해제되었습니다.`, "success");
-    await loadLots();
-  } catch (err) {
-    toast(err.message, "error");
-  }
+async function releaseLotAction(stopId, lotId, seq) {
+  await openLotStopModal(lotId, seq);
 }
 
 /* ---------- 4. 설비 모니터링 ---------- */
 async function loadMachines() {
   const fSel = document.getElementById("machine-factory-filter");
   if (fSel.options.length <= 1) {
-    const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
+    const factories = await api.getFactories();
     fSel.innerHTML = `<option value="">전체</option>` +
       factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)}</option>`).join("");
-    const lineSel = document.getElementById("machine-line-filter");
-    lineSel.innerHTML = `<option value="">전체</option>` +
-      lines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)} (${line.Line})</option>`).join("");
+    await syncMachineLineOptions(fSel.value);
   }
   const machines = await api.getMachines(
     fSel.value,
@@ -826,14 +887,7 @@ async function loadMachines() {
 async function syncMachineLineOptions(factory = "") {
   const lineSel = document.getElementById("machine-line-filter");
   const previousLine = lineSel.value;
-  const lines = factory
-    ? (await api.getMachines(factory)).reduce((items, machine) => {
-      if (!items.some((line) => String(line.Line) === String(machine.Line))) {
-        items.push({ Line: machine.Line, Name: machine.LineName });
-      }
-      return items;
-    }, [])
-    : await api.getLines();
+  const lines = await api.getLines(factory);
   lineSel.innerHTML = `<option value="">전체</option>` +
     lines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)} (${line.Line})</option>`).join("");
   if (previousLine && Array.from(lineSel.options).some((option) => option.value === previousLine)) {
@@ -1464,6 +1518,7 @@ function createSimpleSheet(cfg) {
       const field = e.target.dataset.field;
       if (field) {
         rows[idx][field] = cfg.parseField ? cfg.parseField(field, e.target.value) : e.target.value;
+        if (cfg.onFieldChange) cfg.onFieldChange(rows[idx], field);
         if (!rows[idx]._isNew) rows[idx]._dirty = true;
         render();
       }
@@ -1641,19 +1696,22 @@ const employeeSheet = createSimpleSheet({
     if (!name) return { error: "이름(Name)을 입력하세요." };
     if (!Number.isInteger(process) || process < 0 || process > 32767) return { error: "공정(Process)은 0~32767 숫자로 입력하세요." };
     if (!status) return { error: "상태(Status)를 입력하세요." };
-    return { payload: {
-      Employee: employee,
-      Name: name,
-      Process: process,
-      Status: status,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        Employee: employee,
+        Name: name,
+        Process: process,
+        Status: status,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveEmployeesBulk(rows),
   deleteRow: (row) => api.deleteEmployee(row.Employee),
   uploadExcel: (file) => api.uploadEmployeeExcel(file, "SYSTEM"),
 });
 
+let lineFactoryOptions = [];
 const lineSheet = createSimpleSheet({
   label: "dbo.Line",
   tbodyId: "line-sheet-tbody",
@@ -1665,27 +1723,39 @@ const lineSheet = createSimpleSheet({
   deleteBtnId: "btn-line-delete",
   uploadBtnId: "btn-line-upload",
   excelInputId: "line-excel-input",
-  colSpan: 7,
+  colSpan: 8,
   emptyText: "조회된 라인 데이터가 없습니다.",
   focusSelector: '[data-field="Name"]',
+  beforeLoad: async () => { lineFactoryOptions = await api.getFactories(); },
   fetchRows: () => api.getLines(),
-  parseField: (field, value) => field === "Line" ? Number(value) : value,
+  parseField: (field, value) => ["Line", "Factory"].includes(field) ? Number(value) : value,
   makeNewRow: (rows) => ({
     Line: rows.reduce((max, row) => Math.max(max, Number(row.Line) || 0), 0) + 1,
+    Factory: lineFactoryOptions[0]?.Factory || 1,
     Name: "",
     EventUser: "SYSTEM",
     EventTime: null,
   }),
-  renderCells: (row, idx) => `
-    <td><input type="number" min="1" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Line" value="${escapeHtml(row.Line)}" ${row._isNew ? "" : "readonly"} /></td>
-    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="라인명" /></td>
-    <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`,
+  renderCells: (row, idx) => {
+    const factoryExists = lineFactoryOptions.some((factory) => Number(factory.Factory) === Number(row.Factory));
+    const factoryOptions = [
+      ...(row.Factory && !factoryExists ? [`<option value="${escapeHtml(row.Factory)}" selected>${escapeHtml(row.Factory)} · 미등록</option>`] : []),
+      ...lineFactoryOptions.map((factory) => `<option value="${factory.Factory}" ${Number(row.Factory) === Number(factory.Factory) ? "selected" : ""}>${escapeHtml(factory.Factory)} · ${escapeHtml(factory.Name)}</option>`),
+    ].join("");
+    return `
+      <td><input type="number" min="1" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Line" value="${escapeHtml(row.Line)}" ${row._isNew ? "" : "readonly"} /></td>
+      <td><select class="sheet-cell-select" data-idx="${idx}" data-field="Factory">${factoryOptions}</select></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="Name" value="${escapeHtml(row.Name || "")}" placeholder="라인명" /></td>
+      <td><input type="text" maxlength="50" class="sheet-cell-input" data-idx="${idx}" data-field="EventUser" value="${escapeHtml(row.EventUser || "SYSTEM")}" /></td>`;
+  },
   validateAndBuild: (row) => {
     const line = Number(row.Line);
+    const factory = Number(row.Factory);
     const name = String(row.Name || "").trim();
     if (!Number.isInteger(line) || line < 1 || line > 32767) return { error: "라인코드(Line)는 1~32767 숫자로 입력하세요." };
+    if (!lineFactoryOptions.some((item) => Number(item.Factory) === factory)) return { error: "공장(Factory)을 선택하세요." };
     if (!name) return { error: "라인명(Name)을 입력하세요." };
-    return { payload: { Line: line, Name: name, EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM" } };
+    return { payload: { Line: line, Factory: factory, Name: name, EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM" } };
   },
   saveBulk: (rows) => api.saveLinesBulk(rows),
   deleteRow: (row) => api.deleteLine(row.Line),
@@ -1723,11 +1793,13 @@ const routingSheet = createSimpleSheet({
     const name = String(row.Name || "").trim();
     if (!Number.isInteger(routing) || routing < 1 || routing > 2147483647) return { error: "라우팅번호(Routing)는 1~2147483647 숫자로 입력하세요." };
     if (!name) return { error: "라우팅명(Name)을 입력하세요." };
-    return { payload: {
-      Routing: routing,
-      Name: name,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        Routing: routing,
+        Name: name,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveRoutingsBulk(rows),
   deleteRow: (row) => api.deleteRouting(row.Routing),
@@ -1820,17 +1892,19 @@ const routingProcessSheet = createSimpleSheet({
     if (!Number.isInteger(process) || process < 0) return { error: "공정을 선택하세요." };
     if (!work) return { error: "작업(Work)을 입력하세요." };
     if (![prevNo, nextNo, reworkNo, planLeadTime].every((value) => Number.isInteger(value) && value >= 0)) return { error: "이전/다음/재작업 번호와 계획시간은 0 이상의 정수여야 합니다." };
-    return { payload: {
-      RoutingNo: routingNo,
-      Routing: routing,
-      Process: process,
-      Work: work,
-      PrevNo: prevNo,
-      NextNo: nextNo,
-      ReworkNo: reworkNo,
-      PlanLeadTime: planLeadTime,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        RoutingNo: routingNo,
+        Routing: routing,
+        Process: process,
+        Work: work,
+        PrevNo: prevNo,
+        NextNo: nextNo,
+        ReworkNo: reworkNo,
+        PlanLeadTime: planLeadTime,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveRoutingProcessesBulk(rows),
   deleteRow: (row) => api.deleteRoutingProcess(row.Routing, row.RoutingNo),
@@ -1882,13 +1956,15 @@ const specSheet = createSimpleSheet({
     if (!name) return { error: "사양명(Name)을 입력하세요." };
     if (!type) return { error: "형식(Type)을 선택하세요." };
     if (["선택", "3"].includes(type) && combo === "없음") return { error: "형식이 선택인 경우 COMBO 선택값을 입력하세요." };
-    return { payload: {
-      Spec: spec,
-      Name: name,
-      Type: type,
-      COMBO: combo,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        Spec: spec,
+        Name: name,
+        Type: type,
+        COMBO: combo,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveSpecsBulk(rows),
   deleteRow: (row) => api.deleteSpec(row.Spec),
@@ -2165,12 +2241,14 @@ const materialSheet = createSimpleSheet({
     if (!material) return { error: "자재코드(Material)를 입력하세요." };
     if (!name) return { error: "자재명(Name)을 입력하세요." };
     if (!type) return { error: "자재유형(Type)을 입력하세요." };
-    return { payload: {
-      Material: material,
-      Name: name,
-      Type: type,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        Material: material,
+        Name: name,
+        Type: type,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveMaterialsBulk(rows),
   deleteRow: (row) => api.deleteMaterial(row.Material),
@@ -2193,6 +2271,9 @@ const warehouseSheet = createSimpleSheet({
   colSpan: 10,
   emptyText: "조회된 창고 데이터가 없습니다.",
   focusSelector: '[data-field="WhereHouse"]',
+  onFieldChange: (row, field) => {
+    if (field === "Factory") row.Line = 0;
+  },
   beforeLoad: async () => {
     const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
     warehouseFactoryOptions = factories;
@@ -2211,7 +2292,8 @@ const warehouseSheet = createSimpleSheet({
   }),
   renderCells: (row, idx) => {
     const factoryKnown = warehouseFactoryOptions.some((factory) => Number(factory.Factory) === Number(row.Factory));
-    const lineKnown = warehouseLineOptions.some((line) => Number(line.Line) === Number(row.Line));
+    const rowLines = warehouseLineOptions.filter((line) => Number(line.Factory) === Number(row.Factory));
+    const lineKnown = rowLines.some((line) => Number(line.Line) === Number(row.Line));
     const factoryOptions = [
       ...(Number(row.Factory) !== 0 && !factoryKnown ? [`<option value="${escapeHtml(row.Factory)}" selected>${escapeHtml(row.Factory)} · 미등록</option>`] : []),
       `<option value="0" ${Number(row.Factory) === 0 ? "selected" : ""}>0 · 연결 없음</option>`,
@@ -2220,7 +2302,7 @@ const warehouseSheet = createSimpleSheet({
     const lineOptions = [
       ...(Number(row.Line) !== 0 && !lineKnown ? [`<option value="${escapeHtml(row.Line)}" selected>${escapeHtml(row.Line)} · 미등록</option>`] : []),
       `<option value="0" ${Number(row.Line) === 0 ? "selected" : ""}>0 · 연결 없음</option>`,
-      ...warehouseLineOptions.map((line) => `<option value="${escapeHtml(line.Line)}" ${Number(row.Line) === Number(line.Line) ? "selected" : ""}>${escapeHtml(line.Line)} · ${escapeHtml(line.Name)}</option>`),
+      ...rowLines.map((line) => `<option value="${escapeHtml(line.Line)}" ${Number(row.Line) === Number(line.Line) ? "selected" : ""}>${escapeHtml(line.Line)} · ${escapeHtml(line.Name)}</option>`),
     ].join("");
     return `
       <td><input type="text" maxlength="50" class="sheet-cell-input mono" data-idx="${idx}" data-field="WhereHouse" value="${escapeHtml(row.WhereHouse || "")}" placeholder="창고코드" ${row._isNew ? "" : "readonly"} /></td>
@@ -2240,14 +2322,16 @@ const warehouseSheet = createSimpleSheet({
     if (!name) return { error: "창고명(Name)을 입력하세요." };
     if (!type) return { error: "창고유형(Type)을 입력하세요." };
     if (![factory, line].every((value) => Number.isInteger(value) && value >= 0 && value <= 32767)) return { error: "공장과 라인은 0~32767 정수여야 합니다." };
-    return { payload: {
-      WhereHouse: whereHouse,
-      Name: name,
-      Type: type,
-      Factory: factory,
-      Line: line,
-      EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
-    } };
+    return {
+      payload: {
+        WhereHouse: whereHouse,
+        Name: name,
+        Type: type,
+        Factory: factory,
+        Line: line,
+        EventUser: String(row.EventUser || "SYSTEM").trim() || "SYSTEM",
+      }
+    };
   },
   saveBulk: (rows) => api.saveWarehousesBulk(rows),
   deleteRow: (row) => api.deleteWarehouse(row.WhereHouse),
@@ -2308,12 +2392,15 @@ async function loadMaterialMoveView() {
   const toWh = document.getElementById("mm-to-wh").value;
   const mgmt = document.getElementById("mm-mgmt").value;
 
-  const [bomItems, history] = await Promise.all([
-    fromWh && toWh && mgmt ? api.getBomMaterialsForMove(fromWh, toWh, mgmt) : Promise.resolve([]),
-    api.getMaterialMoves(30),
-  ]);
+  const bomItems = fromWh && toWh && mgmt
+    ? await api.getBomMaterialsForMove(fromWh, toWh, mgmt)
+    : [];
   mmRows = bomItems.map((r) => ({ ...r, MoveQty: 0 }));
   renderMaterialMoveTable();
+}
+
+async function loadMaterialMoveHistoryView() {
+  const history = await api.getMaterialMoves(50);
   renderMaterialMoveHistory(history);
 }
 
@@ -2356,6 +2443,8 @@ function renderMaterialMoveTable() {
 }
 
 function renderMaterialMoveHistory(history) {
+  const countEl = document.getElementById("mm-history-count");
+  if (countEl) countEl.textContent = `${history.length}건`;
   const tbody = document.getElementById("mm-history-tbody");
   if (!history.length) {
     tbody.innerHTML = `<tr><td colspan="8" class="empty-state">자재이동 이력이 없습니다.</td></tr>`;
@@ -2552,9 +2641,9 @@ function renderMspecInfoVertical(selectedMgmt) {
       <thead><tr><th>항목</th><th>정보</th></tr></thead>
       <tbody>
         ${rows.map(([k, v, field]) => {
-          const changed = field && mspecChangedFields.has(field);
-          return `<tr><th>${k}</th><td${changed ? ' style="background:#fef08a;font-weight:700;" title="저장 시 기종정보에 반영됩니다"' : ""}>${v}</td></tr>`;
-        }).join("")}
+    const changed = field && mspecChangedFields.has(field);
+    return `<tr><th>${k}</th><td${changed ? ' class="mspec-info-changed" title="저장 시 기종정보에 반영됩니다"' : ""}>${v}</td></tr>`;
+  }).join("")}
       </tbody>
     </table>`;
 }
@@ -2618,14 +2707,14 @@ function renderMspecTable() {
         const includesValue = opts.includes(selectedValue);
         valueInputHtml = `
           <select class="sheet-cell-select mspec-field" data-idx="${idx}" data-field="Value">
-            <option value="" ${!selectedValue ? "selected" : ""}>선택</option>
+            <option value="" ${!selectedValue ? "selected" : ""}>미지정</option>
             ${selectedValue && !includesValue ? `<option value="${escapeHtml(selectedValue)}" selected>${escapeHtml(selectedValue)}</option>` : ""}
             ${opts.map((o) => `<option value="${escapeHtml(o)}" ${selectedValue === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
           </select>`;
       } else {
         valueInputHtml = `
           <input type="text" maxlength="50" class="sheet-cell-input mono mspec-field"
-            data-idx="${idx}" data-field="Value" value="${escapeHtml(row.Value)}" placeholder="${isNumeric ? "숫자 입력" : "지정값"}" />`;
+            data-idx="${idx}" data-field="Value" value="${escapeHtml(row.Value)}" placeholder="${row.Value ? (isNumeric ? "숫자 입력" : "지정값") : "미지정"}" />`;
       }
 
       const dateStr = row.EventTime ? row.EventTime.slice(0, 10) : "-";
@@ -2822,17 +2911,8 @@ function renderBomSpecVertical(selectedMgmt) {
   const container = document.getElementById("bom-spec-body");
   if (!container) return;
 
-  if (!selectedMgmt || selectedMgmt === "전체") {
-    container.innerHTML = `
-      <div class="empty-state" style="padding: 20px 10px;">
-        상단에서 특정 <strong>관리번호</strong>를 선택하면<br/>해당 제품의 사양이 세로(종)로 표시됩니다.
-      </div>
-      <table class="bom-spec-table">
-        <tbody>
-          <tr><th>조회 범위</th><td>전체 (${bomManagementOptions.length}개 관리번호)</td></tr>
-          <tr><th>BOM 행 수</th><td>${bomSheetRows.length}건</td></tr>
-        </tbody>
-      </table>`;
+  if (!selectedMgmt) {
+    container.innerHTML = `<div class="empty-state">관리번호 정보가 없습니다.</div>`;
     return;
   }
 
@@ -3033,7 +3113,7 @@ function renderBomTreeSheet() {
   const tbody = document.getElementById("bom-sheet-tbody");
   const countEl = document.getElementById("bom-row-count");
   const checkAllEl = document.getElementById("bom-check-all");
-  const selectedMgmt = document.getElementById("bom-mgmt-filter").value || "전체";
+  const selectedMgmt = document.getElementById("bom-mgmt-filter").value;
 
   countEl.textContent = `${bomSheetRows.length}건`;
   checkAllEl.checked = bomSheetRows.length > 0 && bomSheetRows.every((r) => r._checked);
@@ -3125,13 +3205,15 @@ const bomSheet = {
     bomProcessOptions = procs;
 
     const sel = document.getElementById("bom-mgmt-filter");
-    const target = preferredMgmt || sel.value || "전체";
-    sel.innerHTML =
-      `<option value="전체">전체</option>` +
-      mgmts.map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`).join("");
-    sel.value = Array.from(sel.options).some((o) => o.value === target) ? target : "전체";
+    const target = preferredMgmt || sel.value || String(mgmts[0]?.Management || "");
+    sel.innerHTML = mgmts
+      .map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
+      .join("");
+    sel.value = Array.from(sel.options).some((o) => o.value === target)
+      ? target
+      : String(mgmts[0]?.Management || "");
 
-    const data = await api.getBom(sel.value || "전체");
+    const data = sel.value ? await api.getBom(sel.value) : [];
     bomSheetRows = data.map((r) => ({ ...r, _isNew: false, _dirty: false, _checked: false }));
     bomCollapsedNodes.clear();
     renderBomTreeSheet();
@@ -3139,7 +3221,7 @@ const bomSheet = {
   add() {
     const filterMgmt = document.getElementById("bom-mgmt-filter").value;
     const defaultMgmt =
-      filterMgmt && filterMgmt !== "전체" ? filterMgmt : (bomManagementOptions[0]?.Management || "");
+      filterMgmt || (bomManagementOptions[0]?.Management || "");
     const maxSeq = bomSheetRows
       .filter((r) => r.Management === defaultMgmt)
       .reduce((m, r) => Math.max(m, Number(r.Seq) || 0), 0);
@@ -3351,27 +3433,56 @@ async function openPlanModal() {
   openModal("modal-plan");
 }
 
-async function openLotCreateModal(planId, mgmt, remainQty, lotSize) {
-  const [factories, lines] = await Promise.all([api.getFactories(), api.getLines()]);
-  document.getElementById("lc-plan-id").value = planId;
-  document.getElementById("lc-plan-label").value = `PlanID #${planId} · ${mgmt} (잔량 ${remainQty}, LOT당 ${lotSize})`;
-  document.getElementById("lc-max-qty").value = Math.min(100, Math.ceil(remainQty / lotSize));
-  document.getElementById("lc-factory").innerHTML = factories.map((f) => `<option value="${f.Factory}">${escapeHtml(f.Name)}</option>`).join("");
-  await updateLotCreateLines(lines);
-  openModal("modal-lot-create");
-}
-
 async function updateLotCreateLines(lines) {
   const factorySelect = document.getElementById("lc-factory");
   const lineSelect = document.getElementById("lc-line");
   const factory = factorySelect.value;
-  const machines = await api.getMachines(factory);
-  const factoryLineIds = new Set(machines.map((machine) => String(machine.Line)));
-  const factoryLines = lines.filter((line) => factoryLineIds.has(String(line.Line)));
+  const lineBody = document.getElementById("lc-line-wip-tbody");
+  const lineHead = document.getElementById("lc-line-wip-thead");
+  const factoryLines = factory
+    ? lines.filter((line) => Number(line.Factory) === Number(factory))
+    : [];
+  const oldLine = lineSelect.value;
   lineSelect.innerHTML = factoryLines.length
     ? factoryLines.map((line) => `<option value="${line.Line}">${escapeHtml(line.Name)}</option>`).join("")
     : `<option value="" disabled selected>선택한 공장에 등록된 라인이 없습니다.</option>`;
+  if (factoryLines.some((line) => String(line.Line) === oldLine)) lineSelect.value = oldLine;
   lineSelect.disabled = factoryLines.length === 0;
+  const factoryLinePairs = lines.map((line) => ({ Factory: Number(line.Factory), Line: Number(line.Line) }));
+  const factoryNames = new Map(lotCreationFactories.map((item) => [Number(item.Factory), item.Name]));
+  const lineNames = new Map(lines.map((item) => [Number(item.Line), item.Name]));
+  const allFactoryLines = Array.from(factoryLinePairs.values())
+    .filter((pair) => factoryNames.has(pair.Factory) && lineNames.has(pair.Line))
+    .sort((a, b) => a.Factory - b.Factory || a.Line - b.Line);
+  const stats = allFactoryLines.map((pair) => {
+    const lineLots = lotCreationLots.filter((lot) => Number(lot.Factory) === pair.Factory && Number(lot.Line) === pair.Line);
+    const activeLots = lineLots.filter((lot) => !["완료", "LOTOUT"].includes(String(lot.LotStatus)) && Number(lot.CurrentQty) > 0);
+    return {
+      ...pair,
+      waitingQty: activeLots.filter((lot) => String(lot.LotStatus) === "생성").reduce((sum, lot) => sum + Number(lot.CurrentQty || 0), 0),
+      wipQty: activeLots.reduce((sum, lot) => sum + Number(lot.CurrentQty || 0), 0),
+    };
+  });
+  const isSelected = (item) => factory && Number(factory) === item.Factory && Number(lineSelect.value) === item.Line;
+  const lineHeader = (item) => `<th class="${isSelected(item) ? "line-wip-selected" : ""}" onclick="selectLotCreationLine(${item.Factory}, ${item.Line})" style="cursor:pointer;">
+    ${escapeHtml(factoryNames.get(item.Factory))}<br/>${escapeHtml(lineNames.get(item.Line))} (${item.Line})
+  </th>`;
+  lineHead.innerHTML = `<tr><th>항목</th>${stats.map(lineHeader).join("")}</tr>`;
+  lineBody.innerHTML = stats.length
+    ? `<tr><th>투입대기량</th>${stats.map((item) => `<td class="${isSelected(item) ? "line-wip-selected" : ""}" onclick="selectLotCreationLine(${item.Factory}, ${item.Line})" style="cursor:pointer;">${item.waitingQty.toLocaleString()}</td>`).join("")}</tr>
+       <tr><th>Line 재공량</th>${stats.map((item) => `<td class="${isSelected(item) ? "line-wip-selected" : ""}" onclick="selectLotCreationLine(${item.Factory}, ${item.Line})" style="cursor:pointer;">${item.wipQty.toLocaleString()}</td>`).join("")}</tr>`
+    : `<tr><td colspan="1" class="empty-state">표시할 공장별 라인이 없습니다.</td></tr>`;
+}
+
+function selectLotCreationLine(factory, line) {
+  const factorySelect = document.getElementById("lc-factory");
+  factorySelect.value = String(factory);
+  updateLotCreateLines(lotCreationLines);
+  const select = document.getElementById("lc-line");
+  if (Array.from(select.options).some((option) => option.value === String(line))) {
+    select.value = String(line);
+    updateLotCreateLines(lotCreationLines);
+  }
 }
 
 let lrSpecItems = [];
@@ -3444,50 +3555,51 @@ function renderLrSpecTable() {
         <tr>
           <th style="width:62px;">코드</th>
           <th>검사항목</th>
-          <th style="width:130px;">기준값</th>
+          <th style="width:120px;">기준값</th>
+          <th style="width:140px;">범위</th>
           <th style="width:140px;">측정값 입력</th>
           <th style="width:86px;">판정</th>
         </tr>
       </thead>
       <tbody>
         ${lrSpecItems.map((it, idx) => {
-          const isNumeric = it.SpecType === "숫자";
-          const stdLabel = isNumeric
-            ? `${it.Min} ~ ${it.Max}`
-            : (it.COMBO && it.COMBO !== "없음" ? it.COMBO : (it.Value || "-"));
+    const isNumeric = it.SpecType === "숫자";
+    const rangeLabel = isNumeric
+      ? `${it.Min} ~ ${it.Max}`
+      : (it.COMBO && it.COMBO !== "없음" ? it.COMBO : "-");
+    const basisLabel = String(it.Value ?? "").trim() || "-";
 
-          let inputHtml = "";
-          if (!isNumeric && it.COMBO && it.COMBO !== "없음") {
-            const opts = it.COMBO.split(",").map((s) => s.trim()).filter(Boolean);
-            inputHtml = `
-              <select class="sheet-cell-select lr-spec-result" data-idx="${idx}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;">
+    let inputHtml = "";
+    if (!isNumeric && it.COMBO && it.COMBO !== "없음") {
+      const opts = it.COMBO.split(",").map((s) => s.trim()).filter(Boolean);
+      inputHtml = `
+              <select class="sheet-cell-select spec-inline-control lr-spec-result" data-idx="${idx}">
                 <option value="">선택</option>
                 ${opts.map((o) => `<option value="${escapeHtml(o)}" ${it.Result === o ? "selected" : ""}>${escapeHtml(o)}</option>`).join("")}
               </select>`;
-          } else {
-            inputHtml = `
+    } else {
+      inputHtml = `
               <input type="${isNumeric ? "number" : "text"}" ${isNumeric ? 'step="any"' : ""}
-                class="sheet-cell-input mono lr-spec-result" data-idx="${idx}"
-                value="${escapeHtml(it.Result)}" placeholder="${isNumeric ? "수치 입력" : "결과 입력"}"
-                style="height:30px;border:1px solid #cbd5e1;border-radius:4px;" />`;
-          }
+                class="sheet-cell-input mono spec-inline-control lr-spec-result" data-idx="${idx}"
+                value="${escapeHtml(it.Result)}" placeholder="${isNumeric ? "수치 입력" : "결과 입력"}" />`;
+    }
 
-          return `
+    return `
             <tr data-idx="${idx}">
               <td class="mono">${it.Spec}</td>
               <td>${escapeHtml(it.SpecName)}</td>
-              <td class="mono" style="color:var(--muted);">${escapeHtml(stdLabel)}</td>
+              <td class="mono">${escapeHtml(basisLabel)}</td>
+              <td class="mono" style="color:var(--muted);">${escapeHtml(rangeLabel)}</td>
               <td>${inputHtml}</td>
               <td>
-                <select class="sheet-cell-select lr-spec-judgment" data-idx="${idx}"
-                  style="height:30px;border:1px solid #cbd5e1;border-radius:4px;font-weight:700;color:${it.Judgment === "NG" ? "var(--danger)" : it.Judgment === "OK" ? "var(--success)" : "var(--muted)"};">
+                <select class="sheet-cell-select spec-inline-control lr-spec-judgment ${it.Judgment === "NG" ? "spec-judge-ng" : it.Judgment === "OK" ? "spec-judge-ok" : "spec-judge-empty"}" data-idx="${idx}">
                   <option value="" ${!it.Judgment ? "selected" : ""}>-</option>
                   <option value="OK" ${it.Judgment === "OK" ? "selected" : ""}>OK</option>
                   <option value="NG" ${it.Judgment === "NG" ? "selected" : ""}>NG</option>
                 </select>
               </td>
             </tr>`;
-        }).join("")}
+  }).join("")}
       </tbody>
     </table>`;
   updateLrSpecBadge();
@@ -3554,13 +3666,13 @@ function renderLrDefectRows() {
       <tr data-idx="${idx}">
         <td style="text-align:center;color:var(--muted);">${idx + 1}</td>
         <td>
-          <select class="sheet-cell-select lr-defect-code" data-idx="${idx}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;">
+          <select class="sheet-cell-select spec-inline-control lr-defect-code" data-idx="${idx}">
             ${optHtml}
           </select>
         </td>
         <td>
-          <input type="number" min="0" class="sheet-cell-input mono lr-defect-qty" data-idx="${idx}"
-            value="${escapeHtml(r.Qty)}" style="height:30px;border:1px solid #cbd5e1;border-radius:4px;text-align:right;" />
+          <input type="number" min="0" class="sheet-cell-input mono spec-inline-control lr-defect-qty" data-idx="${idx}"
+            value="${escapeHtml(r.Qty)}" style="text-align:right;" />
         </td>
       </tr>`
     )
@@ -3585,26 +3697,85 @@ function maybeAppendLrDefectRow() {
   }
 }
 
-async function openLotRunModal(lotId, seq, routingNo, management, processCode, processName, processType, work) {
+function renderLotSummaryGrid(elementId, lot, extraFields = []) {
+  const summaryFields = [
+    ["Lot번호", lot.Lot], ["상태", lot.LotStatus], ["관리번호", lot.Management],
+    ["제품명", lot.ManagementName], ["PlanID", lot.PlanID], ["공장", `${lot.FactoryName || lot.Factory} (${lot.Factory})`],
+    ["라인", `${lot.LineName || lot.Line} (${lot.Line})`], ["현재공정", `${lot.ProcessName} (${lot.Process ?? "-"})`],
+    ["공정유형", lot.ProcessType || "-"], ["작업", lot.Work || "-"],
+    ["투입수량", lot.InputQty], ["불량수량", lot.DefectQty], ["현재수량", lot.CurrentQty],
+    ["시작일시", lot.StartTime || "-"], ["계획일시", lot.PlanTime || "-"],
+    ...extraFields,
+  ];
+  document.getElementById(elementId).innerHTML = summaryFields.map(([label, value]) =>
+    `<div class="lot-info-item"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value ?? "-")}</strong></div>`).join("");
+}
+
+function renderManagementInfoList(elementId, lot, managementInfo) {
+  const managementFields = [
+    ["관리번호", managementInfo?.Management || lot.Management], ["기종명", managementInfo?.Name || lot.ManagementName],
+    ["라우팅", managementInfo?.RoutingName || managementInfo?.Routing], ["고객사", managementInfo?.Customer],
+    ["메모리", managementInfo?.Memory], ["PCB", managementInfo?.PCB], ["렌즈", managementInfo?.Lens],
+    ["배터리", managementInfo?.Battery], ["CPU", managementInfo?.CPU], ["화면", managementInfo?.Screen],
+    ["LOT 크기", managementInfo?.LotSize],
+  ];
+  document.getElementById(elementId).innerHTML = managementFields.map(([label, value]) =>
+    `<div class="management-info-row"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value ?? "-")}</strong></div>`).join("");
+}
+
+function populateEmployeeSelect(selectEl, employees, preferredName = "") {
+  selectEl.innerHTML = `<option value="">직원 선택</option>` +
+    employees.map((employee) => `<option value="${escapeHtml(employee.Name)}">${escapeHtml(employee.Name)} (${escapeHtml(employee.Employee)})</option>`).join("");
+  if (employees.some((employee) => employee.Name === "김정연")) selectEl.value = "김정연";
+  const preferred = String(preferredName || "").trim();
+  if (preferred) {
+    if (!Array.from(selectEl.options).some((option) => option.value === preferred)) {
+      selectEl.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(preferred)}">${escapeHtml(preferred)} · 기존 입력 작업자</option>`);
+    }
+    selectEl.value = preferred;
+  }
+}
+
+async function prepareLotRunForm(lot, managementInfo, readOnly = false) {
+  const { Lot: lotId, Seq: seq, RoutingNo: routingNo, Management: management, Process: processCode, ProcessName: processName, ProcessType: processType, Work: work } = lot;
   const isInspection = String(processType || "").trim() === "검사공정";
   const card = document.getElementById("modal-lot-run-card");
   const specSection = document.getElementById("lr-spec-section");
   const step2Label = document.getElementById("lr-step2-label");
 
-  const reqs = [api.getMachines(), api.getDefects(processCode || undefined)];
+  const reqs = [api.getMachines(lot.Factory, "", lot.Line, processCode || ""), api.getDefects(processCode || undefined), api.getEmployees()];
   if (isInspection) {
     reqs.push(api.getManagementSpecs(management, processCode || undefined));
     reqs.push(api.getSpecResults(lotId, seq));
   }
-  const [machines, defects, mgmtSpecs = [], existingResults = []] = await Promise.all(reqs);
+  const [machines, defects, employees, mgmtSpecs = [], existingResults = []] = await Promise.all(reqs);
+  const processResults = await api.getProcessResults(500, lotId);
+  const completedWork = String(lot.LotStatus) === "완료" || Number(routingNo) === 99999;
+  const lastCompletedMachine = processResults[0]?.Machine || "-";
 
   document.getElementById("lr-lot").value = lotId;
   document.getElementById("lr-seq").value = seq;
   document.getElementById("lr-routing-no").value = routingNo;
   document.getElementById("lr-process-type").value = processType || "";
-  document.getElementById("lr-label").value = `${lotId} (Seq ${seq}) · ${processName} [${processType || "-"}] (${work})`;
+  const extraSummary = completedWork ? [["시작설비", lastCompletedMachine]] : [];
+  renderLotSummaryGrid("lr-lot-summary", lot, extraSummary);
+  renderManagementInfoList("lr-management-info", lot, managementInfo);
   document.getElementById("lr-machine").innerHTML = `<option value="">미사용/공백</option>` +
     machines.map((m) => `<option value="${escapeHtml(m.Machine)}">${escapeHtml(m.Machine)} · ${escapeHtml(m.Name)}</option>`).join("");
+  let startedProcessResult = null;
+  if (String(work) === "완료") {
+    const started = processResults.find((result) => Number(result.Process) === Number(processCode) && String(result.Work) === "시작");
+    startedProcessResult = started || null;
+    const startingMachine = String(started?.Machine || "").trim();
+    if (startingMachine) {
+      const machineSelect = document.getElementById("lr-machine");
+      if (!Array.from(machineSelect.options).some((option) => option.value === startingMachine)) {
+        machineSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(startingMachine)}">${escapeHtml(startingMachine)} · 시작 입력 설비</option>`);
+      }
+      machineSelect.value = startingMachine;
+    }
+  }
+  populateEmployeeSelect(document.getElementById("lr-user"), employees, startedProcessResult?.EventUser || "");
 
   lrDefectOptions = defects;
   lrDefectRows = createInitialLrDefectRows();
@@ -3643,15 +3814,283 @@ async function openLotRunModal(lotId, seq, routingNo, management, processCode, p
     document.getElementById("btn-lr-submit").textContent = "실적 처리";
   }
 
-  openModal("modal-lot-run");
+  document.getElementById("lr-machine").disabled = readOnly;
+  document.getElementById("lr-user").disabled = readOnly;
+  document.getElementById("btn-lr-submit").disabled = readOnly;
+
+}
+
+async function openLotRunModal(lotId, seq, routingNo, management, processCode, processName, processType, work) {
+  await openTab("lot-process", {
+    customTitle: `실적 처리 · ${lotId}`,
+    initialFilters: { _lotProcessContext: { lotId } },
+  });
 }
 
 async function openLotStopModal(lotId, seq) {
-  const alarms = await api.getAlarms();
-  document.getElementById("ls-lot").value = lotId;
-  document.getElementById("ls-seq").value = seq;
-  document.getElementById("ls-alarm").innerHTML = alarms.map((a) => `<option value="${escapeHtml(a.Alarm)}">${escapeHtml(a.Alarm)} · ${escapeHtml(a.Name)}</option>`).join("");
-  openModal("modal-lot-stop");
+  await openTab("lot-stop", { customTitle: `LOT 중지 · ${lotId}`, initialFilters: { _lotStopContext: { lotId, seq } } });
+}
+
+async function loadLotProcessView(context) {
+  const lookupInput = document.getElementById("lr-lookup-lot");
+  lookupInput.value = context?.lotId || "";
+  document.getElementById("lr-process-content").classList.add("hidden");
+  document.getElementById("lr-lot").value = "";
+  document.getElementById("lr-seq").value = "";
+  document.getElementById("lr-routing-no").value = "";
+  if (context?.lotId) await lookupLotForProcess();
+}
+
+async function lookupLotForProcess() {
+  const lotId = document.getElementById("lr-lookup-lot").value.trim();
+  if (!lotId) {
+    toast("Lot번호를 입력하세요.", "error");
+    return;
+  }
+  try {
+    const [lots, managements] = await Promise.all([api.getLots(), api.getManagements("전체")]);
+    const lot = lots.find((row) => String(row.Lot).trim().toLowerCase() === lotId.toLowerCase());
+    if (!lot) {
+      document.getElementById("lr-process-content").classList.add("hidden");
+      toast(`Lot번호 ${lotId}를 찾을 수 없습니다.`, "error");
+      return;
+    }
+    const canProcess = ["생성", "진행"].includes(String(lot.LotStatus)) && Number(lot.RoutingNo) !== 99999;
+    const management = managements.find((row) => String(row.Management) === String(lot.Management));
+    await prepareLotRunForm(lot, management, !canProcess);
+    document.getElementById("lr-process-content").classList.remove("hidden");
+    if (!canProcess) toast("LOT 조회 완료. 현재 실적 처리 가능한 공정이 없습니다.", "info");
+  } catch (err) {
+    toast(`LOT 조회 실패: ${err.message}`, "error");
+  }
+}
+
+function renderLotStopHistory(stops, alarmMap) {
+  const countEl = document.getElementById("ls-history-count");
+  const tbody = document.getElementById("ls-history-tbody");
+  if (countEl) countEl.textContent = `${stops.length}건`;
+  if (!tbody) return;
+  if (!stops.length) {
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">중지 / 해제 이력이 없습니다.</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = stops.map((s) => {
+    const alarmName = alarmMap.get(String(s.Alarm)) || "";
+    const alarmLabel = alarmName ? `${s.Alarm} · ${alarmName}` : (s.Alarm || "-");
+    const statusCls = s.Status === "중지" ? "badge-stopped" : "badge-released";
+    const stopTime = s.StopTime ? String(s.StopTime).replace("T", " ").slice(0, 19) : "-";
+    return `
+      <tr>
+        <td class="mono">${escapeHtml(s.StopID)}</td>
+        <td class="mono">${escapeHtml(s.Seq)}</td>
+        <td>${escapeHtml(alarmLabel)}</td>
+        <td><span class="badge ${statusCls}">${escapeHtml(s.Status || "-")}</span></td>
+        <td>${escapeHtml(s.StopReason || "-")}</td>
+        <td>${escapeHtml(s.StopWorker || "-")}</td>
+        <td class="mono">${escapeHtml(stopTime)}</td>
+        <td>${escapeHtml(s.ReleaseReason || "-")}</td>
+        <td>${escapeHtml(s.ReleaseWorker || "-")}</td>
+      </tr>`;
+  }).join("");
+}
+
+async function prepareLotStopForm(lot, managementInfo, stops) {
+  const [alarms, employees] = await Promise.all([api.getAlarms(), api.getEmployees()]);
+  const alarmMap = new Map(alarms.map((a) => [String(a.Alarm), a.Name]));
+  const canStop = ["생성", "진행"].includes(String(lot.LotStatus)) && Number(lot.RoutingNo) !== 99999;
+  const isStopped = String(lot.LotStatus) === "중지";
+  const activeStopId = lot.ActiveStopID || stops.find((s) => s.Status === "중지")?.StopID || "";
+
+  document.getElementById("ls-lot").value = lot.Lot;
+  document.getElementById("ls-seq").value = lot.Seq;
+  document.getElementById("ls-active-stop-id").value = isStopped ? String(activeStopId) : "";
+
+  const extraSummary = isStopped && activeStopId ? [["활성 StopID", activeStopId]] : [];
+  renderLotSummaryGrid("ls-lot-summary", lot, extraSummary);
+  renderManagementInfoList("ls-management-info", lot, managementInfo);
+
+  const alarmSelect = document.getElementById("ls-alarm");
+  const userSelect = document.getElementById("ls-user");
+  const reasonInput = document.getElementById("ls-reason");
+  const stopTimeField = document.getElementById("ls-stop-time-field");
+  const stopTimeInput = document.getElementById("ls-stop-time");
+  const stopPanelTitle = document.getElementById("ls-stop-panel-title");
+  const stopStateBadge = document.getElementById("ls-stop-state-badge");
+  const userLabel = document.getElementById("ls-user-label");
+  const noticeBox = document.getElementById("ls-status-notice");
+  const noticeTitle = document.getElementById("ls-notice-title");
+  const noticeBadge = document.getElementById("ls-notice-badge");
+  const noticeHint = document.getElementById("ls-notice-hint");
+  const releasePanel = document.getElementById("ls-release-panel");
+  const releaseStopBadge = document.getElementById("ls-release-stop-badge");
+  const releaseUserSelect = document.getElementById("ls-release-user");
+  const releaseReasonInput = document.getElementById("ls-release-reason");
+  const submitBtn = document.getElementById("btn-ls-submit");
+  const releaseBtn = document.getElementById("btn-ls-release");
+
+  alarmSelect.innerHTML =
+    `<option value="">알람 선택</option>` +
+    alarms.map((a) => `<option value="${escapeHtml(a.Alarm)}">${escapeHtml(a.Alarm)} · ${escapeHtml(a.Name)}</option>`).join("");
+
+  if (isStopped && activeStopId) {
+    const activeRow =
+      stops.find((s) => Number(s.StopID) === Number(activeStopId)) ||
+      stops.find((s) => s.Status === "중지");
+
+    // 중지 당시 내용을 그대로 표시 (읽기 전용)
+    stopPanelTitle.textContent = "중지 정보 (조회)";
+    stopStateBadge.textContent = "중지됨";
+    stopStateBadge.className = "badge badge-stopped";
+    stopStateBadge.classList.remove("hidden");
+    userLabel.textContent = "중지 작업자";
+
+    const stoppedAlarm = String(activeRow?.Alarm || "").trim();
+    if (stoppedAlarm) {
+      if (!Array.from(alarmSelect.options).some((opt) => opt.value === stoppedAlarm)) {
+        alarmSelect.insertAdjacentHTML("beforeend", `<option value="${escapeHtml(stoppedAlarm)}">${escapeHtml(stoppedAlarm)}</option>`);
+      }
+      alarmSelect.value = stoppedAlarm;
+    }
+    populateEmployeeSelect(userSelect, employees, activeRow?.StopWorker || "");
+    if (!activeRow?.StopWorker) userSelect.value = "";
+    reasonInput.value = activeRow?.StopReason || "";
+    stopTimeInput.value = activeRow?.StopTime ? String(activeRow.StopTime).replace("T", " ").slice(0, 19) : "-";
+    stopTimeField.classList.remove("hidden");
+
+    noticeBox.classList.remove("hidden", "is-info");
+    noticeTitle.textContent = `현재 중지 중인 LOT입니다. (StopID: ${activeStopId})`;
+    noticeBadge.textContent = "중지";
+    noticeBadge.className = "badge badge-stopped";
+    noticeHint.textContent = "아래는 등록된 중지 내용입니다. 조치 완료 후 하단 [해제 정보 입력]을 작성하고 [중지 해제]를 눌러주세요.";
+
+    // 하단 해제 정보 입력 영역 활성화
+    releasePanel.classList.remove("hidden");
+    releaseStopBadge.textContent = `StopID ${activeStopId}`;
+    populateEmployeeSelect(releaseUserSelect, employees);
+    releaseReasonInput.value = "";
+
+    alarmSelect.disabled = true;
+    userSelect.disabled = true;
+    reasonInput.disabled = true;
+    submitBtn.classList.add("hidden");
+    submitBtn.disabled = true;
+    releaseBtn.classList.remove("hidden");
+    releaseBtn.disabled = false;
+  } else if (!canStop) {
+    stopPanelTitle.textContent = "중지 정보 입력";
+    stopStateBadge.classList.add("hidden");
+    userLabel.textContent = "작업자 *";
+    populateEmployeeSelect(userSelect, employees);
+    reasonInput.value = "";
+    stopTimeField.classList.add("hidden");
+    stopTimeInput.value = "";
+
+    noticeBox.classList.remove("hidden");
+    noticeBox.classList.add("is-info");
+    noticeTitle.textContent = "중지 처리가 불가능한 LOT 상태입니다.";
+    noticeBadge.textContent = lot.LotStatus || "-";
+    noticeBadge.className = "badge badge-idle";
+    noticeHint.textContent = "생성 또는 진행 상태의 미완료 LOT만 중지할 수 있습니다.";
+
+    releasePanel.classList.add("hidden");
+    alarmSelect.disabled = true;
+    userSelect.disabled = true;
+    reasonInput.disabled = true;
+    submitBtn.classList.remove("hidden");
+    submitBtn.disabled = true;
+    releaseBtn.classList.add("hidden");
+    releaseBtn.disabled = true;
+  } else {
+    stopPanelTitle.textContent = "중지 정보 입력";
+    stopStateBadge.classList.add("hidden");
+    userLabel.textContent = "작업자 *";
+    if (alarms.length > 0) alarmSelect.value = alarms[0].Alarm;
+    populateEmployeeSelect(userSelect, employees);
+    reasonInput.value = "";
+    stopTimeField.classList.add("hidden");
+    stopTimeInput.value = "";
+
+    noticeBox.classList.add("hidden");
+    noticeBox.classList.remove("is-info");
+    releasePanel.classList.add("hidden");
+
+    alarmSelect.disabled = false;
+    userSelect.disabled = false;
+    reasonInput.disabled = false;
+    submitBtn.classList.remove("hidden");
+    submitBtn.disabled = false;
+    releaseBtn.classList.add("hidden");
+    releaseBtn.disabled = true;
+  }
+  renderLotStopHistory(stops, alarmMap);
+}
+
+async function loadLotStopView(context) {
+  const lookupInput = document.getElementById("ls-lookup-lot");
+  lookupInput.value = context?.lotId || "";
+  document.getElementById("ls-stop-content").classList.add("hidden");
+  document.getElementById("ls-lot").value = "";
+  document.getElementById("ls-seq").value = "";
+  document.getElementById("ls-active-stop-id").value = "";
+  if (context?.lotId) await lookupLotForStop();
+}
+
+async function lookupLotForStop() {
+  const lotId = document.getElementById("ls-lookup-lot").value.trim();
+  if (!lotId) {
+    toast("Lot번호를 입력하세요.", "error");
+    return;
+  }
+  try {
+    const [lots, managements, stops] = await Promise.all([
+      api.getLots(),
+      api.getManagements("전체"),
+      api.getLotStops(lotId),
+    ]);
+    const lot = lots.find((row) => String(row.Lot).trim().toLowerCase() === lotId.toLowerCase());
+    if (!lot) {
+      document.getElementById("ls-stop-content").classList.add("hidden");
+      toast(`Lot번호 ${lotId}를 찾을 수 없습니다.`, "error");
+      return;
+    }
+    const management = managements.find((row) => String(row.Management) === String(lot.Management));
+    await prepareLotStopForm(lot, management, stops);
+    document.getElementById("ls-stop-content").classList.remove("hidden");
+    const canStop = ["생성", "진행"].includes(String(lot.LotStatus)) && Number(lot.RoutingNo) !== 99999;
+    if (String(lot.LotStatus) === "중지") {
+      toast("현재 중지 중인 LOT입니다. 아래 [중지 해제]로 해제할 수 있습니다.", "info");
+    } else if (!canStop) {
+      toast("LOT 조회 완료. 현재 중지 처리 가능한 상태가 아닙니다.", "info");
+    }
+  } catch (err) {
+    toast(`LOT 조회 실패: ${err.message}`, "error");
+  }
+}
+
+async function releaseLotFromView() {
+  const stopId = Number(document.getElementById("ls-active-stop-id").value);
+  const lotId = document.getElementById("ls-lot").value;
+  const reason = document.getElementById("ls-release-reason").value.trim();
+  const user = document.getElementById("ls-release-user").value.trim();
+  if (!stopId) {
+    toast("해제할 중지 이력이 없습니다.", "error");
+    return;
+  }
+  if (!user) {
+    toast("해제 작업자를 선택하세요.", "error");
+    return;
+  }
+  if (!reason) {
+    toast("해제 사유를 입력하세요.", "error");
+    return;
+  }
+  try {
+    const res = await api.releaseLot({ StopID: stopId, ReleaseReason: reason, EventUser: user });
+    toast(res.message || `${lotId} 중지가 해제되었습니다.`, "success");
+    await lookupLotForStop();
+  } catch (err) {
+    toast(err.message, "error");
+  }
 }
 
 function openMachineStopModal(machineCode, name) {
@@ -3660,8 +4099,63 @@ function openMachineStopModal(machineCode, name) {
   openModal("modal-machine-stop");
 }
 
+function bindSidebarResize() {
+  const resizer = document.getElementById("sidebar-resizer");
+  if (!resizer) return;
+  const minWidth = 190;
+  const maxWidth = 520;
+  let currentWidth = 248;
+  const applyWidth = (width) => {
+    currentWidth = Math.max(minWidth, Math.min(maxWidth, Math.round(width)));
+    document.documentElement.style.setProperty("--sidebar-width", `${currentWidth}px`);
+    resizer.setAttribute("aria-valuenow", String(currentWidth));
+  };
+
+  try {
+    const savedWidth = Number(localStorage.getItem("mes-sidebar-width"));
+    if (Number.isFinite(savedWidth) && savedWidth > 0) applyWidth(savedWidth);
+    else applyWidth(currentWidth);
+  } catch (_) {
+    applyWidth(currentWidth);
+  }
+
+  resizer.addEventListener("pointerdown", (event) => {
+    if (window.matchMedia("(max-width: 780px)").matches) return;
+    event.preventDefault();
+    resizer.setPointerCapture(event.pointerId);
+    document.body.classList.add("sidebar-resizing");
+  });
+  resizer.addEventListener("pointermove", (event) => {
+    if (!resizer.hasPointerCapture(event.pointerId)) return;
+    applyWidth(event.clientX);
+  });
+  const finishResize = (event) => {
+    if (resizer.hasPointerCapture(event.pointerId)) resizer.releasePointerCapture(event.pointerId);
+    document.body.classList.remove("sidebar-resizing");
+    try { localStorage.setItem("mes-sidebar-width", String(currentWidth)); } catch (_) { /* Keep current width for this session. */ }
+  };
+  resizer.addEventListener("pointerup", finishResize);
+  resizer.addEventListener("pointercancel", finishResize);
+  resizer.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const step = event.shiftKey ? 30 : 10;
+    if (event.key === "ArrowLeft") applyWidth(currentWidth - step);
+    if (event.key === "ArrowRight") applyWidth(currentWidth + step);
+    if (event.key === "Home") applyWidth(minWidth);
+    if (event.key === "End") applyWidth(maxWidth);
+    try { localStorage.setItem("mes-sidebar-width", String(currentWidth)); } catch (_) { /* Keep current width for this session. */ }
+  });
+}
+
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
+  const content = document.querySelector(".content");
+  ["view-lot-process", "view-lot-stop"].forEach((id) => {
+    const view = document.getElementById(id);
+    if (view && content) content.appendChild(view);
+  });
+  bindSidebarResize();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null
@@ -3678,14 +4172,15 @@ function bindEvents() {
     // Navigation remains usable when browser storage is unavailable.
   }
 
+  document.getElementById("lc-plan-select").addEventListener("change", renderLotCreationPlanInfo);
   document.getElementById("lc-factory").addEventListener("change", async () => {
     try {
-      const lines = await api.getLines();
-      await updateLotCreateLines(lines);
+      await updateLotCreateLines(lotCreationLines);
     } catch (err) {
       toast(`라인 목록 조회 실패: ${err.message}`, "error");
     }
   });
+  document.getElementById("lc-line").addEventListener("change", () => updateLotCreateLines(lotCreationLines));
 
   document.querySelectorAll(".nav-group-toggle").forEach((toggle) => {
     toggle.addEventListener("click", () => {
@@ -3762,6 +4257,23 @@ function bindEvents() {
   erdViewport.addEventListener("pointerup", stopErdPan);
   erdViewport.addEventListener("pointercancel", stopErdPan);
   document.getElementById("btn-open-plan-modal").addEventListener("click", openPlanModal);
+  document.getElementById("btn-lot-creation-refresh").addEventListener("click", loadLotCreationView);
+  document.getElementById("btn-process-results-refresh").addEventListener("click", loadProcessResultHistory);
+  document.getElementById("btn-lr-lookup").addEventListener("click", lookupLotForProcess);
+  document.getElementById("lr-lookup-lot").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      lookupLotForProcess();
+    }
+  });
+  document.getElementById("btn-ls-lookup").addEventListener("click", lookupLotForStop);
+  document.getElementById("ls-lookup-lot").addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      lookupLotForStop();
+    }
+  });
+  document.getElementById("btn-ls-release").addEventListener("click", releaseLotFromView);
   document.getElementById("lot-factory-filter").addEventListener("change", loadLots);
   document.getElementById("lot-line-filter").addEventListener("change", loadLots);
   document.getElementById("lot-status-filter").addEventListener("change", loadLots);
@@ -3781,6 +4293,7 @@ function bindEvents() {
   document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-mgmt").addEventListener("change", loadMaterialMoveView);
   document.getElementById("btn-mm-search").addEventListener("click", loadMaterialMoveView);
+  document.getElementById("btn-mm-history-refresh").addEventListener("click", loadMaterialMoveHistoryView);
   document.getElementById("btn-mm-apply-sets").addEventListener("click", applyMaterialMoveSets);
   document.getElementById("btn-mm-save").addEventListener("click", saveMaterialMoves);
   document.getElementById("mm-sheet-tbody").addEventListener("input", (e) => {
@@ -4049,6 +4562,10 @@ function bindEvents() {
   document.getElementById("lot-create-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
+      if (!document.getElementById("lc-plan-id").value) {
+        toast("PlanID를 선택하세요.", "error");
+        return;
+      }
       const res = await api.createLots({
         PlanID: Number(document.getElementById("lc-plan-id").value),
         Factory: Number(document.getElementById("lc-factory").value),
@@ -4056,9 +4573,8 @@ function bindEvents() {
         MaxLotQty: Number(document.getElementById("lc-max-qty").value),
         EventUser: document.getElementById("lc-user").value,
       });
-      closeModal("modal-lot-create");
       toast(res.message || "LOT 생성 완료", "success");
-      await loadPlans();
+      await Promise.all([loadPlans(), loadLotCreationView()]);
     } catch (err) { toast(err.message, "error"); }
   });
 
@@ -4081,7 +4597,8 @@ function bindEvents() {
     const jSel = tr?.querySelector(".lr-spec-judgment");
     if (jSel) {
       jSel.value = autoJ;
-      jSel.style.color = autoJ === "NG" ? "var(--danger)" : autoJ === "OK" ? "var(--success)" : "var(--muted)";
+      jSel.classList.remove("spec-judge-ok", "spec-judge-ng", "spec-judge-empty");
+      jSel.classList.add(autoJ === "NG" ? "spec-judge-ng" : autoJ === "OK" ? "spec-judge-ok" : "spec-judge-empty");
     }
     updateLrSpecBadge();
   });
@@ -4097,13 +4614,15 @@ function bindEvents() {
       const jSel = tr?.querySelector(".lr-spec-judgment");
       if (jSel) {
         jSel.value = autoJ;
-        jSel.style.color = autoJ === "NG" ? "var(--danger)" : autoJ === "OK" ? "var(--success)" : "var(--muted)";
+        jSel.classList.remove("spec-judge-ok", "spec-judge-ng", "spec-judge-empty");
+        jSel.classList.add(autoJ === "NG" ? "spec-judge-ng" : autoJ === "OK" ? "spec-judge-ok" : "spec-judge-empty");
       }
       updateLrSpecBadge();
     } else if (e.target.classList.contains("lr-spec-judgment")) {
       lrSpecItems[idx].Judgment = e.target.value;
       lrSpecDirty = true;
-      e.target.style.color = e.target.value === "NG" ? "var(--danger)" : e.target.value === "OK" ? "var(--success)" : "var(--muted)";
+      e.target.classList.remove("spec-judge-ok", "spec-judge-ng", "spec-judge-empty");
+      e.target.classList.add(e.target.value === "NG" ? "spec-judge-ng" : e.target.value === "OK" ? "spec-judge-ok" : "spec-judge-empty");
       updateLrSpecBadge();
     }
   });
@@ -4157,25 +4676,44 @@ function bindEvents() {
         Defects: defects,
         EventUser: document.getElementById("lr-user").value,
       });
-      closeModal("modal-lot-run");
       toast(res.message || "공정실적 처리 완료", "success");
-      await loadLots();
+      await lookupLotForProcess();
     } catch (err) { toast(err.message, "error"); }
   });
 
   document.getElementById("lot-stop-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const lotId = document.getElementById("ls-lot").value;
+    const seq = Number(document.getElementById("ls-seq").value);
+    const alarm = document.getElementById("ls-alarm").value;
+    const reason = document.getElementById("ls-reason").value.trim();
+    const user = document.getElementById("ls-user").value.trim();
+    if (!lotId || !seq) {
+      toast("먼저 Lot번호를 조회하세요.", "error");
+      return;
+    }
+    if (!alarm) {
+      toast("알람코드를 선택하세요.", "error");
+      return;
+    }
+    if (!user) {
+      toast("작업자를 선택하세요.", "error");
+      return;
+    }
+    if (reason.length < 5) {
+      toast("중지사유를 5글자 이상 입력하세요.", "error");
+      return;
+    }
     try {
       const res = await api.stopLot({
-        Lot: document.getElementById("ls-lot").value,
-        Seq: Number(document.getElementById("ls-seq").value),
-        Alarm: document.getElementById("ls-alarm").value,
-        StopReason: document.getElementById("ls-reason").value,
-        EventUser: document.getElementById("ls-user").value,
+        Lot: lotId,
+        Seq: seq,
+        Alarm: alarm,
+        StopReason: reason,
+        EventUser: user,
       });
-      closeModal("modal-lot-stop");
       toast(res.message || "LOT 중지 완료", "success");
-      await loadLots();
+      await lookupLotForStop();
     } catch (err) { toast(err.message, "error"); }
   });
 

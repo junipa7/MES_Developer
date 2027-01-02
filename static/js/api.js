@@ -370,7 +370,10 @@ const api = {
       "UPLOAD EMPLOYEE",
       file
     ),
-  getLines: () => api.request("/api/lines"),
+  getLines: (factory = "") => {
+    const qs = factory ? `?factory=${encodeURIComponent(factory)}` : "";
+    return api.request(`/api/lines${qs}`);
+  },
   saveLinesBulk: (rows) =>
     api.request("/api/lines/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
   deleteLine: (lineCode) =>
@@ -534,7 +537,23 @@ const api = {
     api.request("/api/lots/stop", { method: "POST", body: JSON.stringify(body) }),
   releaseLot: (body) =>
     api.request("/api/lots/release", { method: "POST", body: JSON.stringify(body) }),
-  getProcessResults: (limit = 50) => api.request(`/api/process-results?limit=${limit}`),
+  getLotStops: (lotId) =>
+    api.request(`/api/lots/${encodeURIComponent(lotId)}/stops`),
+  getProcessResults: (limit = 50, lot = "") => {
+    const params = new URLSearchParams({ limit: String(limit) });
+    if (lot) params.set("lot", lot);
+    return api.request(`/api/process-results?${params.toString()}`);
+  },
+  getDefectRates: ({ startDate = "", endDate = "", factory = "", line = "", process = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (startDate) params.set("start_date", startDate);
+    if (endDate) params.set("end_date", endDate);
+    if (factory) params.set("factory", String(factory));
+    if (line) params.set("line", String(line));
+    if (process) params.set("process", String(process));
+    const qs = params.toString();
+    return api.request(`/api/defect-rates${qs ? `?${qs}` : ""}`);
+  },
   getSpecs: () => api.request("/api/specs"),
   saveSpecsBulk: (rows) =>
     api.request("/api/specs/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
@@ -568,11 +587,12 @@ const api = {
     api.request("/api/spec-results", { method: "POST", body: JSON.stringify(body) }),
 
   // 설비
-  getMachines: (factory = "", status = "", line = "") => {
+  getMachines: (factory = "", status = "", line = "", process = "") => {
     const params = new URLSearchParams();
     if (factory) params.set("factory", factory);
     if (status) params.set("status", status);
     if (line) params.set("line", line);
+    if (process) params.set("process", process);
     const qs = params.toString();
     return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
   },

@@ -52,6 +52,25 @@ def save_spec_results(payload: SpecResultSaveRequest, db: Session = Depends(get_
     return mes_service.save_spec_results(db, payload)
 
 
+@router.get("/defect-rates")
+def read_defect_rates(
+    start_date: Optional[str] = Query(None),
+    end_date: Optional[str] = Query(None),
+    factory: Optional[int] = Query(None),
+    line: Optional[int] = Query(None),
+    process: Optional[int] = Query(None),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_defect_rates(
+        db,
+        start_date=start_date,
+        end_date=end_date,
+        factory=factory,
+        line=line,
+        process=process,
+    )
+
+
 @router.get("/process-results")
 def list_process_results(
     lot: Optional[str] = Query(None),
