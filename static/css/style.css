@@ -1783,6 +1783,40 @@ input[readonly] {
   font-size: 12px;
 }
 
+.spreadsheet-table th[data-sort] {
+  position: relative;
+  padding-right: 18px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.spreadsheet-table th[data-sort]:hover {
+  color: var(--primary);
+}
+
+.spreadsheet-table th[data-sort]:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+
+.spreadsheet-table th[data-sort]::after {
+  position: absolute;
+  top: 50%;
+  right: 5px;
+  transform: translateY(-50%);
+  font-size: 9px;
+  content: "↕";
+  opacity: 0.35;
+}
+
+.spreadsheet-table th[aria-sort]::after {
+  color: var(--primary);
+  opacity: 1;
+}
+
+.spreadsheet-table th[aria-sort="ascending"]::after { content: "▲"; }
+.spreadsheet-table th[aria-sort="descending"]::after { content: "▼"; }
+
 .spreadsheet-table .col-check {
   width: 38px;
   text-align: center;

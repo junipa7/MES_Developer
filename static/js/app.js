@@ -538,7 +538,9 @@ function renderRoutingProcessDiagram(rows) {
   const diagram = document.getElementById("routing-process-diagram");
   if (!diagram) return;
   routingFlowRows = rows;
-  const snapshot = rows.map((row) => ({ ...row }));
+  // 표를 정렬해도 흐름도는 항상 공정 순서로 그린다. (번호가 없는 새 행은 맨 뒤)
+  const flowOrder = (row) => Number(row.RoutingNo) || Number.MAX_SAFE_INTEGER;
+  const snapshot = rows.map((row) => ({ ...row })).sort((a, b) => flowOrder(a) - flowOrder(b));
   clearTimeout(routingProcessDiagramTimer);
   routingProcessDiagramTimer = setTimeout(async () => {
     const revision = ++routingProcessDiagramRevision;
@@ -1201,8 +1203,81 @@ async function loadBomSheet(preferredMgmt) {
   await bomSheet.load(preferredMgmt);
 }
 
+/* ---------- 스프레드시트 공통: 컬럼 정렬 ---------- */
+const sheetCollator = new Intl.Collator("ko", { numeric: true, sensitivity: "base" });
+
+/**
+ * th[data-sort]를 누를 때마다 오름차순 → 내림차순 → 원래 순서로 바꾼다.
+ * 편집 중인 행이 움직이지 않도록 클릭할 때와 데이터를 새로 읽었을 때만 정렬한다.
+ * - sortValue: 행에 없는 계산 컬럼의 값 (선택)
+ * - setOrder: 정렬된 행 목록을 반영하는 방법 (기본: 행 배열 자체의 순서를 바꿈)
+ */
+function createSheetSort(tbodyId, { getRows, render, sortValue, setOrder }) {
+  const heads = [...document.getElementById(tbodyId).closest("table").querySelectorAll("th[data-sort]")];
+  let field = "";
+  let direction = 1;
+  let originalRows = [];
+
+  function valueOf(row) {
+    if (field === "_state") return row._isNew ? 0 : row._dirty ? 1 : 2;
+    return sortValue ? sortValue(row, field) : row[field];
+  }
+
+  function compare(a, b) {
+    const [x, y] = [valueOf(a), valueOf(b)];
+    const [xEmpty, yEmpty] = [x, y].map((v) => v === null || v === undefined || v === "");
+    if (xEmpty || yEmpty) return xEmpty - yEmpty; // 빈 값은 방향과 관계없이 맨 뒤
+    const result = typeof x === "number" && typeof y === "number" ? x - y : sheetCollator.compare(x, y);
+    return result * direction;
+  }
+
+  function apply() {
+    const rows = getRows();
+    const position = new Map(originalRows.map((row, idx) => [row, idx]));
+    const original = (row) => position.get(row) ?? originalRows.length; // 추가한 행은 맨 뒤
+    const sorted = [...rows].sort(field ? compare : (a, b) => original(a) - original(b));
+    if (setOrder) setOrder(sorted, Boolean(field));
+    else sorted.forEach((row, idx) => { rows[idx] = row; });
+  }
+
+  function toggle(th) {
+    if (field !== th.dataset.sort) [field, direction] = [th.dataset.sort, 1];
+    else if (direction === 1) direction = -1;
+    else field = "";
+    heads.forEach((head) => {
+      if (head.dataset.sort === field) head.setAttribute("aria-sort", direction === 1 ? "ascending" : "descending");
+      else head.removeAttribute("aria-sort");
+    });
+    apply();
+    render();
+  }
+
+  heads.forEach((th) => {
+    th.tabIndex = 0;
+    th.title = "클릭하여 정렬";
+    th.addEventListener("click", () => toggle(th));
+    th.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" && event.key !== " ") return;
+      event.preventDefault();
+      toggle(th);
+    });
+  });
+
+  return {
+    /** 데이터를 새로 읽은 뒤, 화면에 그리기 전에 호출한다. */
+    loaded() {
+      originalRows = [...getRows()];
+      if (field) apply();
+    },
+  };
+}
+
 /* ---------- 6. 공장 관리 (dbo.Factory 스프레드시트) ---------- */
 let factorySheetRows = [];
+const factorySheetSort = createSheetSort("factory-sheet-tbody", {
+  getRows: () => factorySheetRows,
+  render: () => renderFactorySheet(),
+});
 
 async function loadFactorySheet() {
   const rows = await api.getFactories();
@@ -1212,6 +1287,7 @@ async function loadFactorySheet() {
     _dirty: false,
     _checked: false,
   }));
+  factorySheetSort.loaded();
   renderFactorySheet();
 }
 
@@ -1379,6 +1455,10 @@ async function handleFactoryExcelUpload(event) {
 let procTypeOptions = [];
 let procWorkOptions = [];
 let procSheetRows = [];
+const procSheetSort = createSheetSort("proc-sheet-tbody", {
+  getRows: () => procSheetRows,
+  render: () => renderProcessSheet(),
+});
 let procCodesLoaded = false;
 
 async function ensureProcessCodes() {
@@ -1407,6 +1487,7 @@ async function loadProcessSheet() {
     _dirty: false,
     _checked: false,
   }));
+  procSheetSort.loaded();
   renderProcessSheet();
 }
 
@@ -1610,6 +1691,15 @@ async function handleProcessExcelUpload(event) {
 function createSimpleSheet(cfg) {
   let rows = [];
   let activeRowIdx = -1;
+  const sheetSort = createSheetSort(cfg.tbodyId, {
+    getRows: () => rows,
+    setOrder: (sorted) => {
+      const activeRow = rows[activeRowIdx];
+      rows = sorted;
+      activeRowIdx = rows.indexOf(activeRow);
+    },
+    render,
+  });
 
   function render() {
     const tbody = document.getElementById(cfg.tbodyId);
@@ -1655,6 +1745,7 @@ function createSimpleSheet(cfg) {
     if (cfg.beforeLoad) await cfg.beforeLoad(arg);
     const data = await cfg.fetchRows();
     rows = data.map((r) => ({ ...r, _isNew: false, _dirty: false, _checked: false }));
+    sheetSort.loaded();
     render();
   }
 
@@ -2729,6 +2820,16 @@ const machineSheet = createSimpleSheet({
 /* ---------- 입고처리 (통합창고) ---------- */
 let mrRows = [];
 let mrWarehouseName = "";
+const mrSheetSort = createSheetSort("mr-sheet-tbody", {
+  getRows: () => mrRows,
+  render: () => renderMaterialReceipt(),
+  sortValue: (row, field) => {
+    if (field === "Processes") return row.Processes.join(", ");
+    if (field === "_receipt") return receiptQty(row);
+    if (field === "_after") return row.StockQty + receiptQty(row);
+    return row[field];
+  },
+});
 
 async function loadMaterialReceiptView(preferredMgmt) {
   const select = document.getElementById("mr-mgmt");
@@ -2752,6 +2853,8 @@ async function loadReceiptMaterials() {
   document.getElementById("mr-warehouse").textContent = `${data.WhereHouseName} (${data.WhereHouse})`;
   mrRows = data.items;
   applyReceiptSets();
+  mrSheetSort.loaded(); // 필요 수량이 계산된 뒤에 정렬한다.
+  renderMaterialReceipt();
 }
 
 function applyReceiptSets() {
@@ -2848,6 +2951,10 @@ function bindMaterialReceiptEvents() {
 
 /* ---------- 5-2. 자재이동 (dbo.MaterialMove) ---------- */
 let mmRows = [];
+const mmSheetSort = createSheetSort("mm-sheet-tbody", {
+  getRows: () => mmRows,
+  render: () => renderMaterialMoveTable(),
+});
 let mmMetaLoaded = false;
 
 async function ensureMaterialMoveOptions() {
@@ -2904,6 +3011,7 @@ async function loadMaterialMoveView() {
     ? await api.getBomMaterialsForMove(fromWh, toWh, mgmt)
     : [];
   mmRows = bomItems.map((r) => ({ ...r, MoveQty: 0 }));
+  mmSheetSort.loaded();
   renderMaterialMoveTable();
 }
 
@@ -3074,6 +3182,10 @@ let mspecMgmtOptions = [];
 let mspecProcessOptions = [];
 let mspecSpecOptions = [];
 let mspecRows = [];
+const mspecSheetSort = createSheetSort("mspec-sheet-tbody", {
+  getRows: () => mspecRows,
+  render: () => renderMspecTable(),
+});
 let mspecChangedFields = new Set();
 
 function _mapSpecToMgmtField(specCode, specName) {
@@ -3291,6 +3403,7 @@ async function loadManagementSpecView(preferredMgmt) {
     _dirty: Boolean(r.IsTemplate),
     _checked: false,
   }));
+  mspecSheetSort.loaded();
   renderMspecTable();
 }
 
@@ -3409,6 +3522,13 @@ async function deleteSelectedMspecs() {
 
 /* ---------- 5-4. 관리번호별 BOM (좌: 관리번호 사양 종 표시 / 우: TreeGrid) ---------- */
 let bomSheetRows = [];
+let bomSortedPosition = null; // 정렬 중일 때 행 → 정렬 순번
+const bomSheetSort = createSheetSort("bom-sheet-tbody", {
+  getRows: () => bomSheetRows,
+  render: () => renderBomTreeSheet(),
+  // 트리 구조, 저장할 Level, 흐름도가 배열 순서를 따르므로 배열은 그대로 두고 표시 순서만 바꾼다.
+  setOrder: (sorted, active) => { bomSortedPosition = active ? new Map(sorted.map((row, idx) => [row, idx])) : null; },
+});
 let bomCollapsedNodes = new Set();
 
 function _bomNodeKey(row) {
@@ -3604,6 +3724,23 @@ function buildBomTreeOrder(rows, includeCollapsed = false) {
   return ordered;
 }
 
+/** 상위-하위 관계를 유지하면서 같은 상위 아래의 형제끼리만 정렬한다. */
+function sortBomTreeOrder(ordered) {
+  if (!bomSortedPosition) return ordered;
+  const root = { children: [] };
+  const path = [root];
+  ordered.forEach((item) => {
+    const node = { item, children: [] };
+    path[item.depth].children.push(node);
+    path[item.depth + 1] = node;
+  });
+  const position = ({ item }) => bomSortedPosition.get(item.row) ?? bomSortedPosition.size; // 추가한 행은 맨 뒤
+  const flatten = (node) => node.children
+    .sort((a, b) => position(a) - position(b))
+    .flatMap((child) => [child.item, ...flatten(child)]);
+  return flatten(root);
+}
+
 function renderBomTreeSheet() {
   const tbody = document.getElementById("bom-sheet-tbody");
   const countEl = document.getElementById("bom-row-count");
@@ -3620,7 +3757,7 @@ function renderBomTreeSheet() {
     return;
   }
 
-  const ordered = buildBomTreeOrder(bomSheetRows);
+  const ordered = sortBomTreeOrder(buildBomTreeOrder(bomSheetRows));
   tbody.innerHTML = ordered
     .map(({ row, idx, depth, treeLevel, hasChildren, isCollapsed, nodeKey }, visualNo) => {
       const rowCls = [
@@ -3711,6 +3848,7 @@ const bomSheet = {
     const data = sel.value ? await api.getBom(sel.value) : [];
     bomSheetRows = data.map((r) => ({ ...r, _isNew: false, _dirty: false, _checked: false }));
     bomCollapsedNodes.clear();
+    bomSheetSort.loaded();
     renderBomTreeSheet();
   },
   add() {
