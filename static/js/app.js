@@ -4148,6 +4148,31 @@ function bindSidebarResize() {
   });
 }
 
+function bindSidebarToggle() {
+  const shell = document.querySelector(".app-shell");
+  const button = document.getElementById("btn-sidebar-toggle");
+  if (!shell || !button) return;
+  const applyHidden = (hidden) => {
+    const label = hidden ? "메뉴 보이기" : "메뉴 숨기기";
+    shell.classList.toggle("sidebar-hidden", hidden);
+    button.setAttribute("aria-expanded", String(!hidden));
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  };
+
+  try {
+    applyHidden(localStorage.getItem("mes-sidebar-hidden") === "true");
+  } catch (_) {
+    applyHidden(false);
+  }
+
+  button.addEventListener("click", () => {
+    const hidden = !shell.classList.contains("sidebar-hidden");
+    applyHidden(hidden);
+    try { localStorage.setItem("mes-sidebar-hidden", String(hidden)); } catch (_) { /* Keep current state for this session. */ }
+  });
+}
+
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
   const content = document.querySelector(".content");
@@ -4156,6 +4181,7 @@ function bindEvents() {
     if (view && content) content.appendChild(view);
   });
   bindSidebarResize();
+  bindSidebarToggle();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null

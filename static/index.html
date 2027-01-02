@@ -5,13 +5,13 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-8" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-9" />
 </head>
 
 <body>
   <div class="app-shell">
     <!-- 좌측 사이드바 -->
-    <aside class="sidebar">
+    <aside id="sidebar" class="sidebar">
       <div class="brand">
         <div class="brand-mark">M</div>
         <div class="brand-text">
@@ -217,7 +217,9 @@
     <!-- 메인 영역 -->
     <div class="main-area">
       <header class="topbar">
-        <div>
+        <div class="topbar-title">
+          <button type="button" id="btn-sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar"
+            aria-expanded="true" aria-label="메뉴 숨기기" title="메뉴 숨기기">☰</button>
           <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
               가동 현황 요약)</span></h1>
         </div>
@@ -1655,7 +1657,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
   <script src="/static/js/api.js?v=20270102-3"></script>
-  <script src="/static/js/app.js?v=20270102-20"></script>
+  <script src="/static/js/app.js?v=20270102-21"></script>
 </body>
 
 </html>

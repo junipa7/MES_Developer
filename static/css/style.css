@@ -114,6 +114,10 @@ body {
   overflow: hidden;
 }
 
+.app-shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); }
+.app-shell.sidebar-hidden .sidebar,
+.app-shell.sidebar-hidden .sidebar-resizer { display: none; }
+
 /* ---------- Sidebar ---------- */
 .sidebar {
   background: var(--sidebar-bg);
@@ -421,6 +425,35 @@ body.sidebar-resizing {
   align-items: center;
   gap: 16px;
   flex-shrink: 0;
+}
+
+.topbar-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sidebar-toggle {
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.sidebar-toggle:hover { background: var(--border); }
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .topbar h1 {
