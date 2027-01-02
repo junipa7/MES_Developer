@@ -325,7 +325,8 @@ const api = {
       throw new Error(detail);
     }
 
-    if (typeof appLogger !== "undefined") {
+    // quiet: 주기적 상태 갱신처럼 반복되는 조회는 정상 응답을 로그에 남기지 않는다.
+    if (typeof appLogger !== "undefined" && !options.quiet) {
       const isWrite = method !== "GET";
       const hasFailures = data && typeof data === "object" && typeof data.failed === "number" && data.failed > 0;
       const isDbDown = cleanPath === "/api/health" && data?.database?.connected === false;
@@ -340,6 +341,10 @@ const api = {
     return data;
   },
 
+  getAutoProduction: (quiet = false) => api.request("/api/auto-production", { quiet }),
+  startAutoProduction: (body) =>
+    api.request("/api/auto-production/start", { method: "POST", body: JSON.stringify(body) }),
+  stopAutoProduction: () => api.request("/api/auto-production/stop", { method: "POST" }),
   getHealth: () => api.request("/api/health"),
   getDashboard: () => api.request("/api/dashboard"),
 

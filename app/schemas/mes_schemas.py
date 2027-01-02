@@ -1,7 +1,7 @@
 """MESDB Pydantic 요청/응답 스키마 정의."""
 from datetime import date, datetime
 from typing import Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 # ---------- 투입계획 (InputPlan) ----------
@@ -60,6 +60,30 @@ class SpecResultSaveRequest(BaseModel):
     Seq: int = Field(..., gt=0)
     Specs: list[SpecEntry] = Field(..., min_length=1)
     EventUser: str = Field("SYSTEM", max_length=50)
+
+
+# ---------- 자동 생산 처리 ----------
+class AutoProductionStartRequest(BaseModel):
+    """자동 생산 처리 설정. 시간 단위는 모두 분이다."""
+    MinMinutes: float = Field(2, ge=0.1, le=1440)
+    MaxMinutes: float = Field(5, ge=0.1, le=1440)
+    DefectRate: float = Field(2, ge=0, le=100)  # 제품 1개가 공정에서 불량이 될 확률(%)
+    FailureEnabled: bool = True
+    FailureMinMinutes: float = Field(10, ge=0.1, le=1440)  # 고장 발생 간격
+    FailureMaxMinutes: float = Field(30, ge=0.1, le=1440)
+    RepairMinMinutes: float = Field(3, ge=0.1, le=1440)  # 고장 발생부터 해제까지
+    RepairMaxMinutes: float = Field(10, ge=0.1, le=1440)
+
+    @model_validator(mode="after")
+    def check_range(self):
+        for name, low, high in (
+            ("시작~완료", self.MinMinutes, self.MaxMinutes),
+            ("고장 간격", self.FailureMinMinutes, self.FailureMaxMinutes),
+            ("고장 복구", self.RepairMinMinutes, self.RepairMaxMinutes),
+        ):
+            if low > high:
+                raise ValueError(f"{name} 최소 시간은 최대 시간보다 클 수 없습니다.")
+        return self
 
 
 # ---------- 설비 중지/해제 ----------

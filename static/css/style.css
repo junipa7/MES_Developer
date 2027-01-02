@@ -948,6 +948,7 @@ body.sidebar-resizing {
   color: var(--text);
 }
 
+.ap-number { width: 76px; }
 .kpi-value-text { font-size: 22px; line-height: 40px; }
 .kpi-value.success { color: var(--success); }
 .kpi-value.accent { color: var(--primary); }
@@ -2323,6 +2324,10 @@ tr.row-selected td.col-num {
   background: var(--warning-row);
   color: var(--warning-text);
   font-size: 12.5px;
+}
+
+.erd-source-note.hidden {
+  display: none;
 }
 
 .erd-relations {

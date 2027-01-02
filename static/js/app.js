@@ -30,6 +30,7 @@ const VIEW_META = {
   employees: { title: "직원 관리 (dbo.Employee)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   defects: { title: "불량코드 (dbo.Defect)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Table: dbo.Defect)" },
   alarms: { title: "알람코드 (dbo.Alarm)", subtitle: "스프레드시트 편집 · 추가 / 삭제 / Excel Upload (Alarm_Save / Alarm_Delete)" },
+  "auto-production": { title: "자동 생산 처리", subtitle: "투입된 LOT의 공정실적을 서버에서 자동으로 처리" },
 };
 
 const TAB_LABELS = {
@@ -61,6 +62,7 @@ const TAB_LABELS = {
   employees: "직원 관리",
   defects: "불량코드",
   alarms: "알람코드",
+  "auto-production": "자동 생산 처리",
 };
 
 const TAB_FILTER_IDS = {
@@ -352,6 +354,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "employees") await employeeSheet.load();
     if (currentView === "defects") await loadDefectSheet();
     if (currentView === "alarms") await loadAlarmSheet();
+    if (currentView === "auto-production") await loadAutoProduction();
   } catch (err) {
     if (typeof appLogger !== "undefined") {
       appLogger.error("REFRESH", `화면 조회 오류 (${currentView}): ${err.message}`, {
@@ -4446,6 +4449,147 @@ function bindThemeToggle() {
   });
 }
 
+/* ---------- 시스템: 자동 생산 처리 ---------- */
+const AUTO_PRODUCTION_POLL_MS = 5000;
+const AUTO_STATE_BADGES = { 진행중: "badge-run", 처리예정: "badge-idle", 대기: "badge-completed", 설비대기: "badge-pm", 오류: "badge-down" };
+let autoProductionRunning = false;
+let autoProductionTargets = 0;
+
+const AUTO_SETTING_INPUTS = {
+  MinMinutes: "ap-min",
+  MaxMinutes: "ap-max",
+  DefectRate: "ap-defect",
+  FailureMinMinutes: "ap-fail-min",
+  FailureMaxMinutes: "ap-fail-max",
+  RepairMinMinutes: "ap-repair-min",
+  RepairMaxMinutes: "ap-repair-max",
+};
+
+function syncAutoFailureInputs() {
+  const enabled = document.getElementById("ap-fail-enabled").checked;
+  ["ap-fail-min", "ap-fail-max", "ap-repair-min", "ap-repair-max"].forEach((id) => {
+    document.getElementById(id).disabled = !enabled;
+  });
+}
+
+async function loadAutoProduction() {
+  const data = await api.getAutoProduction();
+  Object.entries(AUTO_SETTING_INPUTS).forEach(([key, id]) => { document.getElementById(id).value = data.Settings[key]; });
+  document.getElementById("ap-fail-enabled").checked = data.Settings.FailureEnabled;
+  syncAutoFailureInputs();
+  renderAutoProduction(data);
+}
+
+function renderAutoProduction(data) {
+  const text = (id, value) => { document.getElementById(id).textContent = value; };
+  autoProductionRunning = data.Running;
+  autoProductionTargets = data.Targets.length;
+  text("ap-kpi-state", data.Running ? "실행 중" : "중지");
+  document.getElementById("ap-kpi-state").classList.toggle("success", data.Running);
+  text("ap-kpi-setting", data.Running
+    ? `${fmtDateTime(data.StartedAt)} 시작 · ${data.Settings.MinMinutes}~${data.Settings.MaxMinutes}분 · 불량율 ${data.Settings.DefectRate}%`
+    : "시작 버튼을 누르면 실행됩니다.");
+  text("ap-kpi-targets", data.Targets.length.toLocaleString());
+  text("ap-kpi-processed", data.ProcessedCount.toLocaleString());
+  text("ap-kpi-defect", `시작 이후 누계 · 불량 ${data.DefectQty.toLocaleString()}개`);
+  text("ap-failure-hint", [
+    data.NextFailureSeconds === null ? "" : `다음 고장까지 ${formatDuration(data.NextFailureSeconds)}`,
+    `시작 이후 고장 ${data.FailureCount.toLocaleString()}회`,
+    "전체 이력은 설비 중지 조회에서 확인",
+  ].filter(Boolean).join(" · "));
+  text("ap-kpi-completed", data.CompletedLots.toLocaleString());
+  text("btn-ap-start", data.Running ? "설정 적용" : "시작");
+  document.getElementById("btn-ap-stop").disabled = !data.Running;
+  const errorEl = document.getElementById("ap-error");
+  errorEl.classList.toggle("hidden", !data.LastError);
+  errorEl.textContent = `자동 처리 중 오류가 발생해 다시 시도하고 있습니다: ${data.LastError}`;
+
+  document.getElementById("ap-target-tbody").innerHTML = data.Targets.length
+    ? data.Targets.map((t) => `
+        <tr>
+          <td class="mono">${escapeHtml(t.Lot)}</td>
+          <td class="mono">${escapeHtml(t.Management)}</td>
+          <td class="dr-num">${Number(t.CurrentQty).toLocaleString()}</td>
+          <td>${escapeHtml(t.ProcessName)} (${escapeHtml(t.Work)})</td>
+          <td class="mono">${escapeHtml(t.Machine || "-")}</td>
+          <td><span class="badge ${AUTO_STATE_BADGES[t.State] || "badge-idle"}">${escapeHtml(t.State)}</span></td>
+          <td class="mono">${fmtDateTime(t.PrevProcessTime)}</td>
+          <td class="mono">${fmtDateTime(t.DueTime)}</td>
+          <td class="dr-num">${t.RemainSeconds === null ? "-" : formatDuration(t.RemainSeconds)}</td>
+          <td class="cell-wrap">${escapeHtml(t.Message || "-")}</td>
+        </tr>`).join("")
+    : `<tr><td colspan="10" class="empty-state">처리할 LOT(생성·진행 상태)가 없습니다.</td></tr>`;
+
+  document.getElementById("ap-failure-tbody").innerHTML = data.Failures.length
+    ? data.Failures.map((f) => `
+        <tr>
+          <td>${escapeHtml(f.MachineName)} <span class="mono">(${escapeHtml(f.Machine)})</span></td>
+          <td>${escapeHtml(f.StopReason)}</td>
+          <td class="mono">${fmtDateTime(f.StopTime)}</td>
+          <td class="mono">${fmtDateTime(f.DueTime)}</td>
+          <td class="dr-num">${f.RemainSeconds === null ? "-" : formatDuration(f.RemainSeconds)}</td>
+        </tr>`).join("")
+    : `<tr><td colspan="5" class="empty-state">자동으로 고장 난 설비가 없습니다.</td></tr>`;
+
+  document.getElementById("ap-history-tbody").innerHTML = data.History.length
+    ? data.History.map((h) => `
+        <tr>
+          <td class="mono">${fmtDateTime(h.Time)}</td>
+          <td class="mono">${escapeHtml(h.Lot)}</td>
+          <td>${h.Seq}</td>
+          <td>${escapeHtml(h.ProcessName)} (${escapeHtml(h.Work)})</td>
+          <td class="mono">${escapeHtml(h.Machine || "-")}</td>
+          <td class="dr-num">${h.ElapsedSeconds === null ? "-" : formatDuration(h.ElapsedSeconds)}</td>
+          <td class="dr-num"${h.DefectQty ? ' style="color:var(--danger-text)"' : ""}>${h.DefectQty === null ? "-" : h.DefectQty.toLocaleString()}</td>
+          <td><span class="badge ${h.Ok ? "badge-run" : "badge-down"}">${h.Ok ? "성공" : "실패"}</span></td>
+          <td class="cell-wrap">${escapeHtml(h.Message || "-")}</td>
+        </tr>`).join("")
+    : `<tr><td colspan="9" class="empty-state">자동 처리 이력이 없습니다.</td></tr>`;
+}
+
+function bindAutoProductionEvents() {
+  document.getElementById("ap-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const settings = { FailureEnabled: document.getElementById("ap-fail-enabled").checked };
+    Object.entries(AUTO_SETTING_INPUTS).forEach(([key, id]) => { settings[key] = Number(document.getElementById(id).value); });
+    const reversed = [["시작~완료", ""], ["고장 간격", "Failure"], ["복구 시간", "Repair"]]
+      .find(([, prefix]) => settings[`${prefix}MinMinutes`] > settings[`${prefix}MaxMinutes`]);
+    if (reversed) {
+      toast(`${reversed[0]}의 최소 시간은 최대 시간보다 클 수 없습니다.`, "error");
+      return;
+    }
+    if (!autoProductionRunning && !window.confirm(
+      `생성·진행 상태의 모든 LOT(현재 ${autoProductionTargets}건, 이후 투입분 포함)에 공정실적이 자동으로 저장됩니다.` +
+      `\n불량율 ${settings.DefectRate}%${settings.FailureEnabled ? ", 임의의 설비에 고장도 발생합니다." : ", 설비 고장은 발생하지 않습니다."}\n시작할까요?`)) return;
+    try {
+      const res = await api.startAutoProduction(settings);
+      toast(res.message, "success");
+      await loadAutoProduction();
+    } catch (err) { toast(err.message, "error"); }
+  });
+  document.getElementById("ap-fail-enabled").addEventListener("change", syncAutoFailureInputs);
+  document.getElementById("btn-ap-stop").addEventListener("click", async () => {
+    try {
+      const res = await api.stopAutoProduction();
+      toast(res.message, "success");
+      await loadAutoProduction();
+    } catch (err) { toast(err.message, "error"); }
+  });
+
+  let polling = false;
+  setInterval(async () => {
+    if (polling || currentView !== "auto-production" || document.hidden || !autoProductionRunning) return;
+    polling = true;
+    try {
+      renderAutoProduction(await api.getAutoProduction(true));
+    } catch (_) {
+      // 오류는 api.request가 로그에 남기며, 다음 주기에 다시 조회한다.
+    } finally {
+      polling = false;
+    }
+  }, AUTO_PRODUCTION_POLL_MS);
+}
+
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
   const content = document.querySelector(".content");
@@ -4458,6 +4602,7 @@ function bindEvents() {
   bindThemeToggle();
   bindDefectRateEvents();
   bindMachineStopEvents();
+  bindAutoProductionEvents();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null

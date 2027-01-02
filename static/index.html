@@ -9,7 +9,7 @@
     // 첫 화면이 그려지기 전에 저장된 테마를 적용해 깜빡임을 막는다.
     try { if (localStorage.getItem("mes-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) { }
   </script>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-13" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-15" />
 </head>
 
 <body>
@@ -218,6 +218,20 @@
                 </button>
               </div>
             </div>
+          </div>
+        </div>
+
+        <!-- 대그룹: 시스템 -->
+        <div class="nav-group" data-group="system">
+          <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-system"
+            role="treeitem">
+            <span class="nav-group-label">시스템</span>
+            <span class="nav-chevron">▾</span>
+          </button>
+          <div class="nav-sublist" id="nav-children-system" role="group">
+            <button class="nav-item nav-sub-item" data-view="auto-production">
+              <span class="nav-dot"></span>자동 생산 처리
+            </button>
           </div>
         </div>
       </nav>
@@ -628,6 +642,136 @@
             </div>
           </div>
           <div id="machine-grid" class="eqp-grid"></div>
+        </section>
+
+        <!-- 시스템: 자동 생산 처리 -->
+        <section id="view-auto-production" class="view">
+          <form id="ap-form" class="toolbar">
+            <div class="filter-group">
+              <label for="ap-min">시작 ~ 완료(분)</label>
+              <input type="number" id="ap-min" min="0.1" max="1440" step="0.1" value="2" required class="ap-number"
+                aria-label="시작~완료 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-max" min="0.1" max="1440" step="0.1" value="5" required class="ap-number"
+                aria-label="시작~완료 최대(분)" />
+              <label for="ap-defect">불량율(%)</label>
+              <input type="number" id="ap-defect" min="0" max="100" step="0.1" value="2" required class="ap-number"
+                aria-label="불량율(%)" />
+              <button type="submit" id="btn-ap-start" class="btn btn-primary">시작</button>
+              <button type="button" id="btn-ap-stop" class="btn btn-danger" disabled>중지</button>
+            </div>
+            <div class="filter-group">
+              <label><input type="checkbox" id="ap-fail-enabled" checked /> 설비 고장 발생</label>
+              <label for="ap-fail-min">고장 간격(분)</label>
+              <input type="number" id="ap-fail-min" min="0.1" max="1440" step="0.1" value="10" required class="ap-number"
+                aria-label="고장 간격 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-fail-max" min="0.1" max="1440" step="0.1" value="30" required class="ap-number"
+                aria-label="고장 간격 최대(분)" />
+              <label for="ap-repair-min">복구 시간(분)</label>
+              <input type="number" id="ap-repair-min" min="0.1" max="1440" step="0.1" value="3" required class="ap-number"
+                aria-label="복구 시간 최소(분)" />
+              <span>~</span>
+              <input type="number" id="ap-repair-max" min="0.1" max="1440" step="0.1" value="10" required class="ap-number"
+                aria-label="복구 시간 최대(분)" />
+            </div>
+          </form>
+          <div id="ap-error" class="erd-source-note hidden"></div>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">자동 처리 상태</div>
+              <div class="kpi-value kpi-value-text" id="ap-kpi-state">-</div>
+              <div class="kpi-meta" id="ap-kpi-setting">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">대상 LOT</div>
+              <div class="kpi-value" id="ap-kpi-targets">-</div>
+              <div class="kpi-meta">생성·진행 상태</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">처리한 실적</div>
+              <div class="kpi-value" id="ap-kpi-processed">-</div>
+              <div class="kpi-meta" id="ap-kpi-defect">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">생산 완료 LOT</div>
+              <div class="kpi-value" id="ap-kpi-completed">-</div>
+              <div class="kpi-meta">시작 이후 누계</div>
+            </article>
+          </div>
+
+          <article class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <h2>처리 대상 LOT</h2>
+              <span class="sheet-hint">검사는 합격(OK)으로, 불량은 불량코드가 등록된 공정에만 입력하며 작업자는 AUTO로 저장됩니다.</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>LOT</th>
+                    <th>관리번호</th>
+                    <th class="dr-num">수량</th>
+                    <th>다음 작업</th>
+                    <th>설비</th>
+                    <th>상태</th>
+                    <th>직전 실적</th>
+                    <th>처리 예정</th>
+                    <th class="dr-num">남은 시간</th>
+                    <th>비고</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-target-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel" style="margin-bottom: 18px;">
+            <div class="panel-header">
+              <h2>고장 중인 설비</h2>
+              <span class="sheet-hint" id="ap-failure-hint"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>설비</th>
+                    <th>고장 사유</th>
+                    <th>고장 발생</th>
+                    <th>해제 예정</th>
+                    <th class="dr-num">남은 시간</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-failure-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>자동 처리 이력</h2>
+              <span class="sheet-hint">최근 100건 (서버를 다시 시작하면 초기화)</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>처리시각</th>
+                    <th>LOT</th>
+                    <th>Seq</th>
+                    <th>공정 (작업)</th>
+                    <th>설비</th>
+                    <th class="dr-num">소요시간</th>
+                    <th class="dr-num">불량</th>
+                    <th>결과</th>
+                    <th>비고</th>
+                  </tr>
+                </thead>
+                <tbody id="ap-history-tbody"></tbody>
+              </table>
+            </div>
+          </article>
         </section>
 
         <!-- 설비: 설비 중지 조회 -->
@@ -1828,8 +1972,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-5"></script>
-  <script src="/static/js/app.js?v=20270102-24"></script>
+  <script src="/static/js/api.js?v=20270102-6"></script>
+  <script src="/static/js/app.js?v=20270102-26"></script>
 </body>
 
 </html>

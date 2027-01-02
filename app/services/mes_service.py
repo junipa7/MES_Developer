@@ -64,6 +64,11 @@ def _is_mssql() -> bool:
     return settings.DB_TYPE == "mssql"
 
 
+def current_time(db: Session) -> datetime:
+    """현재시간. MSSQL은 SP가 기록에 사용하는 DB 서버의 시계(GETDATE)를 따른다."""
+    return db.execute(text("SELECT GETDATE()")).scalar() if _is_mssql() else datetime.now()
+
+
 def _exec_sp(db: Session, sql: str, params: dict) -> None:
     try:
         db.execute(text(sql), params)
@@ -1005,8 +1010,7 @@ def get_machine_stops(
     if start_date and end_date and start_date > end_date:
         raise HTTPException(status_code=400, detail="시작일이 종료일보다 클 수 없습니다.")
 
-    # StopTime은 SP가 DB 서버의 GETDATE()로 기록하므로 현재시간도 같은 시계를 사용한다.
-    now = db.execute(text("SELECT GETDATE()")).scalar() if _is_mssql() else datetime.now()
+    now = current_time(db)
 
     q = (
         db.query(MachineStop, Machine, Factory.Name, Line.Name, Process.Name)
