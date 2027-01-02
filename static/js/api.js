@@ -544,13 +544,14 @@ const api = {
     if (lot) params.set("lot", lot);
     return api.request(`/api/process-results?${params.toString()}`);
   },
-  getDefectRates: ({ startDate = "", endDate = "", factory = "", line = "", process = "" } = {}) => {
+  getDefectRates: ({ startDate = "", endDate = "", factory = "", line = "", process = "", management = "" } = {}) => {
     const params = new URLSearchParams();
     if (startDate) params.set("start_date", startDate);
     if (endDate) params.set("end_date", endDate);
     if (factory) params.set("factory", String(factory));
     if (line) params.set("line", String(line));
     if (process) params.set("process", String(process));
+    if (management) params.set("management", management);
     const qs = params.toString();
     return api.request(`/api/defect-rates${qs ? `?${qs}` : ""}`);
   },

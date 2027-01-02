@@ -10,6 +10,7 @@ const VIEW_META = {
   "lot-process": { title: "실적 처리", subtitle: "선택 LOT의 검사 및 공정 실적 입력" },
   "lot-stop": { title: "LOT 중지", subtitle: "선택 LOT의 중지 사유 및 알람 등록" },
   "process-results": { title: "최근 공정실적 이력", subtitle: "최근 완료된 공정실적 (dbo.ProcessResult)" },
+  "defect-rates": { title: "불량율 조회", subtitle: "기간·공장·라인·공정·관리번호별 투입/양품/불량 수량 및 불량율" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
@@ -39,6 +40,7 @@ const TAB_LABELS = {
   "lot-process": "실적 처리",
   "lot-stop": "LOT 중지",
   "process-results": "공정실적 이력",
+  "defect-rates": "불량율 조회",
   machines: "설비 모니터링",
   inventory: "창고별 자재재고",
   materials: "자재 관리",
@@ -61,6 +63,7 @@ const TAB_LABELS = {
 
 const TAB_FILTER_IDS = {
   lots: ["lot-factory-filter", "lot-line-filter", "lot-status-filter"],
+  "defect-rates": ["dr-start", "dr-end", "dr-factory", "dr-line", "dr-process", "dr-management"],
   machines: ["machine-factory-filter", "machine-line-filter", "machine-status-filter"],
   inventory: ["inv-wh-filter"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
@@ -162,7 +165,7 @@ function restoreTabFilters(tab) {
   if (!tab?.filters) return;
   Object.entries(tab.filters).forEach(([id, val]) => {
     const el = document.getElementById(id);
-    if (el && Array.from(el.options || []).some((o) => o.value === val)) {
+    if (el && (!el.options || Array.from(el.options).some((o) => o.value === val))) {
       el.value = val;
     }
   });
@@ -326,6 +329,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "lot-process") await loadLotProcessView(preferredFilters._lotProcessContext);
     if (currentView === "lot-stop") await loadLotStopView(preferredFilters._lotStopContext);
     if (currentView === "process-results") await loadProcessResultHistory();
+    if (currentView === "defect-rates") await loadDefectRates(preferredFilters);
     if (currentView === "machines") await loadMachines();
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
@@ -854,6 +858,142 @@ async function loadProcessResultHistory() {
 
 async function releaseLotAction(stopId, lotId, seq) {
   await openLotStopModal(lotId, seq);
+}
+
+/* ---------- 불량율 조회 ---------- */
+const DEFECT_RATE_GROUPS = {
+  process: { label: "공정", key: "by_process", name: (r) => `${r.ProcessName} (${r.Process})` },
+  factory: { label: "공장", key: "by_factory", name: (r) => `${r.FactoryName} (${r.Factory})` },
+  line: { label: "라인", key: "by_line", name: (r) => `${r.FactoryName} / ${r.LineName} (${r.Line})` },
+  management: { label: "관리번호", key: "by_management", name: (r) => `${r.ManagementName} (${r.Management})` },
+};
+let defectRateData = null;
+let defectRateGroup = "process";
+let defectRateLines = [];
+let defectRateRevision = 0;
+
+function localDateString(daysAgo = 0) {
+  const d = new Date();
+  d.setDate(d.getDate() - daysAgo);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function setFilterOptions(select, items, value = select.value) {
+  select.innerHTML = `<option value="">전체</option>` +
+    items.map(([code, name]) => `<option value="${escapeHtml(code)}">${escapeHtml(name)} (${escapeHtml(code)})</option>`).join("");
+  select.value = items.some(([code]) => String(code) === String(value)) ? String(value) : "";
+}
+
+function syncDefectRateLines(value) {
+  const factory = document.getElementById("dr-factory").value;
+  const lines = defectRateLines.filter((ln) => !factory || String(ln.Factory) === factory);
+  setFilterOptions(document.getElementById("dr-line"), lines.map((ln) => [ln.Line, ln.Name]), value);
+}
+
+function updateDefectRatePresets() {
+  const start = document.getElementById("dr-start").value;
+  const end = document.getElementById("dr-end").value;
+  document.querySelectorAll(".dr-preset-btn[data-days]").forEach((btn) => {
+    const active = end === localDateString() && start === localDateString(Number(btn.dataset.days) - 1);
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+}
+
+async function loadDefectRates(preferred = {}) {
+  const revision = ++defectRateRevision;
+  const field = (name) => document.getElementById(`dr-${name}`);
+  const [factories, lines, processes, managements] = await Promise.all([
+    api.getFactories(), api.getLines(), api.getProcesses(), api.getManagements(),
+  ]);
+  if (revision !== defectRateRevision) return;
+
+  defectRateLines = lines;
+  setFilterOptions(field("factory"), factories.map((f) => [f.Factory, f.Name]), preferred["dr-factory"]);
+  syncDefectRateLines(preferred["dr-line"]);
+  setFilterOptions(field("process"), processes.map((p) => [p.Process, p.Name]), preferred["dr-process"]);
+  setFilterOptions(field("management"), managements.map((m) => [m.Management, m.Name]), preferred["dr-management"]);
+  // 최초 조회는 오늘을 포함한 최근 30일
+  if (!defectRateData && !field("start").value && !field("end").value) {
+    field("start").value = localDateString(29);
+    field("end").value = localDateString();
+  }
+  updateDefectRatePresets();
+
+  const data = await api.getDefectRates({
+    startDate: field("start").value,
+    endDate: field("end").value,
+    factory: field("factory").value,
+    line: field("line").value,
+    process: field("process").value,
+    management: field("management").value,
+  });
+  if (revision !== defectRateRevision) return;
+  defectRateData = data;
+  renderDefectRates();
+}
+
+function renderDefectRates() {
+  if (!defectRateData) return;
+  const qty = (value) => Number(value).toLocaleString();
+  const rate = (value) => `${Number(value).toFixed(2)}%`;
+  const { summary } = defectRateData;
+  document.getElementById("dr-kpi-input").textContent = qty(summary.input_qty);
+  document.getElementById("dr-kpi-good").textContent = qty(summary.good_qty);
+  document.getElementById("dr-kpi-defect").textContent = qty(summary.defect_qty);
+  document.getElementById("dr-kpi-rate").textContent = rate(summary.defect_rate);
+  document.getElementById("dr-kpi-meta").textContent = `LOT ${qty(summary.total_lots)}개 · 완료 실적 ${qty(summary.total_records)}건`;
+
+  const group = DEFECT_RATE_GROUPS[defectRateGroup];
+  const rows = defectRateData[group.key];
+  document.querySelectorAll("[data-dr-group]").forEach((btn) => {
+    const active = btn.dataset.drGroup === defectRateGroup;
+    btn.classList.toggle("active", active);
+    btn.setAttribute("aria-pressed", String(active));
+  });
+  document.getElementById("dr-title").textContent = `${group.label}별 불량율`;
+  document.getElementById("dr-group-head").textContent = group.label;
+
+  const maxRate = Math.max(...rows.map((r) => r.DefectRate), 0);
+  document.getElementById("dr-chart").innerHTML = rows.length
+    ? rows.map((r) => `
+        <div class="dr-bar-row">
+          <span class="dr-bar-label" title="${escapeHtml(group.name(r))}">${escapeHtml(group.name(r))}</span>
+          <div class="bar-track"><div class="bar-fill red" style="width:${maxRate ? (r.DefectRate / maxRate) * 100 : 0}%"></div></div>
+          <span class="dr-bar-value">${rate(r.DefectRate)}</span>
+        </div>`).join("")
+    : `<div class="empty-state">조회 조건에 해당하는 완료 실적이 없습니다.</div>`;
+
+  const cells = (lots, input, good, defect, defectRate) => `
+    <td class="dr-num">${qty(lots)}</td>
+    <td class="dr-num">${qty(input)}</td>
+    <td class="dr-num">${qty(good)}</td>
+    <td class="dr-num" style="color:var(--danger-text)">${qty(defect)}</td>
+    <td class="dr-num"><strong>${rate(defectRate)}</strong></td>`;
+  document.getElementById("dr-tbody").innerHTML = rows.length
+    ? rows.map((r) => `<tr><td>${escapeHtml(group.name(r))}</td>${cells(r.LotCount, r.InputQty, r.GoodQty, r.DefectQty, r.DefectRate)}</tr>`).join("")
+    : `<tr><td colspan="6" class="empty-state">데이터가 없습니다.</td></tr>`;
+  document.getElementById("dr-tfoot").innerHTML = rows.length
+    ? `<tr><th>합계</th>${cells(summary.total_lots, summary.input_qty, summary.good_qty, summary.defect_qty, summary.defect_rate)}</tr>`
+    : "";
+}
+
+function bindDefectRateEvents() {
+  document.getElementById("dr-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    refreshCurrentView();
+  });
+  document.getElementById("dr-factory").addEventListener("change", () => syncDefectRateLines());
+  ["dr-start", "dr-end"].forEach((id) => document.getElementById(id).addEventListener("change", updateDefectRatePresets));
+  document.querySelectorAll(".dr-preset-btn[data-days]").forEach((btn) => btn.addEventListener("click", () => {
+    document.getElementById("dr-start").value = localDateString(Number(btn.dataset.days) - 1);
+    document.getElementById("dr-end").value = localDateString();
+    refreshCurrentView();
+  }));
+  document.querySelectorAll("[data-dr-group]").forEach((btn) => btn.addEventListener("click", () => {
+    defectRateGroup = btn.dataset.drGroup;
+    renderDefectRates();
+  }));
 }
 
 /* ---------- 4. 설비 모니터링 ---------- */
@@ -4200,6 +4340,7 @@ function bindEvents() {
   bindSidebarResize();
   bindSidebarToggle();
   bindThemeToggle();
+  bindDefectRateEvents();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null

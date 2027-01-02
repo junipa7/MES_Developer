@@ -59,6 +59,7 @@ def read_defect_rates(
     factory: Optional[int] = Query(None),
     line: Optional[int] = Query(None),
     process: Optional[int] = Query(None),
+    management: Optional[str] = Query(None),
     db: Session = Depends(get_db),
 ):
     return mes_service.get_defect_rates(
@@ -68,6 +69,7 @@ def read_defect_rates(
         factory=factory,
         line=line,
         process=process,
+        management=management,
     )
 
 

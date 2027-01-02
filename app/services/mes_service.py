@@ -278,8 +278,9 @@ def get_defect_rates(
     factory: int | None = None,
     line: int | None = None,
     process: int | None = None,
+    management: str | None = None,
 ) -> dict:
-    """기간별 공장별·라인별·공정별 불량율 집계 (완료 실적 Work='완료' 기준)."""
+    """기간별 공장별·라인별·공정별·관리번호별 불량율 집계 (완료 실적 Work='완료' 기준)."""
     def _parse_date(val: str | None, fallback: date) -> date:
         if not val:
             return fallback
@@ -297,6 +298,7 @@ def get_defect_rates(
     factories = {f.Factory: f.Name for f in db.query(Factory).all()}
     lines = {ln.Line: (ln.Factory, ln.Name) for ln in db.query(Line).all()}
     procs = {p.Process: (p.Name, p.Type) for p in db.query(Process).all()}
+    managements = {m.Management: m.Name for m in db.query(Management.Management, Management.Name).all()}
 
     q = (
         db.query(
@@ -308,6 +310,7 @@ def get_defect_rates(
             ProcessResult.FinishTime,
             Lot.Factory,
             Lot.Line,
+            Lot.Management,
         )
         .join(Lot, ProcessResult.Lot == Lot.Lot)
         .filter(ProcessResult.Work == "완료")
@@ -322,6 +325,8 @@ def get_defect_rates(
         q = q.filter(Lot.Line == line)
     if process is not None:
         q = q.filter(ProcessResult.Process == process)
+    if management:
+        q = q.filter(Lot.Management == management)
 
     rows = q.all()
 
@@ -338,8 +343,9 @@ def get_defect_rates(
     by_factory: dict[int, dict] = {}
     by_line: dict[tuple[int, int], dict] = {}
     by_process: dict[int, dict] = {}
+    by_management: dict[str, dict] = {}
 
-    for lot_id, proc_code, inp_qty, def_qty, res_qty, _finish_time, fac_code, line_code in rows:
+    for lot_id, proc_code, inp_qty, def_qty, res_qty, _finish_time, fac_code, line_code, mgmt_code in rows:
         inp = int(inp_qty or 0)
         dft = int(def_qty or 0)
         good = int(res_qty if res_qty is not None else max(inp - dft, 0))
@@ -369,6 +375,13 @@ def get_defect_rates(
         pb["defect"] += dft
         pb["good"] += good
         pb["records"] += 1
+
+        mb = by_management.setdefault(mgmt_code, _new_bucket())
+        mb["lots"].add(lot_id)
+        mb["input"] += inp
+        mb["defect"] += dft
+        mb["good"] += good
+        mb["records"] += 1
 
     factory_list = [
         {
@@ -418,6 +431,21 @@ def get_defect_rates(
     ]
     process_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Process"]))
 
+    management_list = [
+        {
+            "Management": code,
+            "ManagementName": managements.get(code, code),
+            "Records": b["records"],
+            "LotCount": len(b["lots"]),
+            "InputQty": b["input"],
+            "DefectQty": b["defect"],
+            "GoodQty": b["good"],
+            "DefectRate": _calc_rate(b["defect"], b["input"]),
+        }
+        for code, b in by_management.items()
+    ]
+    management_list.sort(key=lambda x: (-x["DefectRate"], -x["DefectQty"], x["Management"]))
+
     return {
         "start_date": s_date.isoformat() if s_date else "",
         "end_date": e_date.isoformat() if e_date else "",
@@ -432,6 +460,7 @@ def get_defect_rates(
         "by_factory": factory_list,
         "by_line": line_list,
         "by_process": process_list,
+        "by_management": management_list,
     }
 
 

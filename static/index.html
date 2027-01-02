@@ -9,7 +9,7 @@
     // 첫 화면이 그려지기 전에 저장된 테마를 적용해 깜빡임을 막는다.
     try { if (localStorage.getItem("mes-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) { }
   </script>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-11" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-12" />
 </head>
 
 <body>
@@ -148,6 +148,9 @@
             <span class="nav-chevron">▾</span>
           </button>
           <div class="nav-sublist" id="nav-children-quality" role="group">
+            <button class="nav-item nav-sub-item" data-view="defect-rates">
+              <span class="nav-dot"></span>불량율 조회
+            </button>
             <div class="nav-group nav-group-nested" data-group="quality-master">
               <button type="button" class="nav-group-toggle" aria-expanded="true"
                 aria-controls="nav-children-quality-master" role="treeitem">
@@ -490,6 +493,86 @@
             </div>
           </article>
 
+        </section>
+
+        <!-- 품질: 불량율 조회 -->
+        <section id="view-defect-rates" class="view">
+          <form id="dr-form" class="toolbar">
+            <div class="filter-group">
+              <label for="dr-start">기간</label>
+              <input type="date" id="dr-start" />
+              <span>~</span>
+              <input type="date" id="dr-end" aria-label="종료일" />
+              <div class="dr-preset-group">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="1">오늘</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="7">7일</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="30">30일</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <label for="dr-factory">공장</label>
+              <select id="dr-factory"><option value="">전체</option></select>
+              <label for="dr-line">라인</label>
+              <select id="dr-line"><option value="">전체</option></select>
+              <label for="dr-process">공정</label>
+              <select id="dr-process"><option value="">전체</option></select>
+              <label for="dr-management">관리번호</label>
+              <select id="dr-management"><option value="">전체</option></select>
+              <button type="submit" class="btn btn-primary">조회</button>
+            </div>
+          </form>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">투입수</div>
+              <div class="kpi-value" id="dr-kpi-input">-</div>
+              <div class="kpi-meta" id="dr-kpi-meta">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">양품수</div>
+              <div class="kpi-value success" id="dr-kpi-good">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">불량수</div>
+              <div class="kpi-value danger" id="dr-kpi-defect">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">불량율</div>
+              <div class="kpi-value danger" id="dr-kpi-rate">-</div>
+              <div class="kpi-meta">불량수 ÷ 투입수</div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2 id="dr-title">공정별 불량율</h2>
+              <div class="dr-preset-group" role="group" aria-label="집계 기준">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="process">공정별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="factory">공장별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-dr-group="line">라인별</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn"
+                  data-dr-group="management">관리번호별</button>
+              </div>
+            </div>
+            <p class="sheet-hint" style="margin-bottom: 12px;">완료 실적 기준이며, 한 LOT가 여러 공정을 거치면 공정마다 투입수에 합산됩니다.</p>
+            <div id="dr-chart" class="dr-chart-area"></div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th id="dr-group-head">공정</th>
+                    <th class="dr-num">LOT 수</th>
+                    <th class="dr-num">투입수</th>
+                    <th class="dr-num">양품수</th>
+                    <th class="dr-num">불량수</th>
+                    <th class="dr-num">불량율</th>
+                  </tr>
+                </thead>
+                <tbody id="dr-tbody"></tbody>
+                <tfoot id="dr-tfoot"></tfoot>
+              </table>
+            </div>
+          </article>
         </section>
 
         <section id="view-process-results" class="view">
@@ -1666,8 +1749,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-3"></script>
-  <script src="/static/js/app.js?v=20270102-22"></script>
+  <script src="/static/js/api.js?v=20270102-4"></script>
+  <script src="/static/js/app.js?v=20270102-23"></script>
 </body>
 
 </html>
