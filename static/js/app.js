@@ -74,6 +74,7 @@ const TAB_FILTER_IDS = {
   "defect-rates": ["dr-start", "dr-end", "dr-factory", "dr-line", "dr-process", "dr-management"],
   machines: ["machine-factory-filter", "machine-line-filter", "machine-status-filter"],
   "machine-stops": ["mst-start", "mst-end", "mst-factory", "mst-line", "mst-process", "mst-machine"],
+  "machine-master": ["mcm-factory", "mcm-line", "mcm-process"],
   inventory: ["inv-wh-filter"],
   "material-receipt": ["mr-mgmt", "mr-sets", "mr-mode"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
@@ -342,7 +343,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "defect-rates") await loadDefectRates(preferredFilters);
     if (currentView === "machines") await loadMachines();
     if (currentView === "machine-stops") await loadMachineStops(preferredFilters);
-    if (currentView === "machine-master") await machineSheet.load();
+    if (currentView === "machine-master") await machineSheet.load(preferredFilters);
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
     if (currentView === "warehouses") await warehouseSheet.load();
@@ -2616,6 +2617,8 @@ let machineLineOptions = [];
 let machineProcessOptions = [];
 let machineSavedCodes = new Set();
 
+const machineFilterValue = (name) => document.getElementById(`mcm-${name}`).value;
+
 const machineSheet = createSimpleSheet({
   label: "dbo.Machine",
   tbodyId: "machine-master-sheet-tbody",
@@ -2633,26 +2636,38 @@ const machineSheet = createSimpleSheet({
   onFieldChange: (row, field) => {
     if (field === "Factory") row.Line = machineLineOptions.find((line) => line.Factory === row.Factory)?.Line ?? "";
   },
-  beforeLoad: async () => {
+  beforeLoad: async (preferred = {}) => {
     [machineFactoryOptions, machineLineOptions, machineProcessOptions] = await Promise.all([
       api.getFactories(), api.getLines(), api.getProcesses("전체"),
     ]);
+    const sync = (name, field, items) => setFilterOptions(
+      document.getElementById(`mcm-${name}`), items.map((item) => [item[field], item.Name]), preferred[`mcm-${name}`]);
+    sync("factory", "Factory", machineFactoryOptions);
+    const factory = machineFilterValue("factory");
+    sync("line", "Line", machineLineOptions.filter((line) => !factory || String(line.Factory) === factory));
+    sync("process", "Process", machineProcessOptions);
   },
   fetchRows: async () => {
     const machines = await api.getMachines("", "", "", "", 10000);
+    // 조회 조건에서 제외된 설비와도 코드 중복을 검사하도록 전체를 받아 화면에서 거른다.
     machineSavedCodes = new Set(machines.map((m) => m.Machine.toUpperCase()));
-    return machines;
+    const matches = (name, code) => !machineFilterValue(name) || String(code) === machineFilterValue(name);
+    return machines.filter((m) => matches("factory", m.Factory) && matches("line", m.Line) && matches("process", m.Process));
   },
   parseField: (field, value) =>
     ["Factory", "Line", "Process", "Cycle"].includes(field) && value !== "" ? Number(value) : value,
   makeNewRow: () => {
-    const line = machineLineOptions[0];
+    // 조회 조건으로 선택한 공장, 라인, 공정을 새 행의 기본값으로 쓴다.
+    const factory = machineFilterValue("factory");
+    const lineCode = machineFilterValue("line");
+    const line = machineLineOptions.find((item) =>
+      (!factory || String(item.Factory) === factory) && (!lineCode || String(item.Line) === lineCode));
     return {
       Machine: "",
       Name: "",
-      Factory: line?.Factory ?? "",
+      Factory: line?.Factory ?? (factory ? Number(factory) : ""),
       Line: line?.Line ?? "",
-      Process: machineProcessOptions[0]?.Process ?? "",
+      Process: Number(machineFilterValue("process")) || (machineProcessOptions[0]?.Process ?? ""),
       CycleType: "w",
       Cycle: 1,
       Status: "WAIT",
@@ -4965,6 +4980,9 @@ function bindEvents() {
   materialSheet.bind();
   warehouseSheet.bind();
   machineSheet.bind();
+  ["mcm-factory", "mcm-line", "mcm-process"].forEach((id) =>
+    document.getElementById(id).addEventListener("change", () =>
+      machineSheet.load().catch((err) => toast(`조회 오류: ${err.message}`, "error"))));
   bindMaterialReceiptEvents();
   document.getElementById("mm-from-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
