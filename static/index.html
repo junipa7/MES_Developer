@@ -183,6 +183,18 @@
             <button class="nav-item nav-sub-item" data-view="machine-stops">
               <span class="nav-dot"></span>설비 중지 조회 (MachineStop)
             </button>
+            <div class="nav-group nav-group-nested" data-group="equipment-master">
+              <button type="button" class="nav-group-toggle" aria-expanded="true"
+                aria-controls="nav-children-equipment-master" role="treeitem">
+                <span class="nav-group-label">기준정보</span>
+                <span class="nav-chevron">▾</span>
+              </button>
+              <div class="nav-sublist" id="nav-children-equipment-master" role="group">
+                <button class="nav-item nav-sub-item" data-view="machine-master">
+                  <span class="nav-dot"></span>설비 관리 (Machine)
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -976,6 +988,52 @@
                   </tr>
                 </thead>
                 <tbody id="warehouse-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 설비 기준정보 (dbo.Machine Spreadsheet) -->
+        <section id="view-machine-master" class="view">
+          <div class="toolbar">
+            <div class="filter-group">
+              <button id="btn-machine-master-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <button id="btn-machine-master-add" class="btn btn-primary">+ 추가</button>
+              <button id="btn-machine-master-save" class="btn btn-success">저장</button>
+              <button id="btn-machine-master-delete" class="btn btn-danger">삭제</button>
+              <button id="btn-machine-master-upload" class="btn btn-secondary">Excel Upload</button>
+              <a href="/api/machines/excel-template" class="btn btn-secondary btn-link">양식 다운로드</a>
+              <input id="machine-master-excel-input" type="file" accept=".xlsx,.xlsm,.csv" hidden />
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>dbo.Machine 스프레드시트 <span id="machine-master-row-count" class="count-pill">0건</span></h2>
+              <span class="sheet-hint">셀을 직접 수정한 뒤 [저장]을 누르세요 · 상태는 실적 처리와 설비 중지/해제에서 변경됩니다</span>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="machine-master-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" id="machine-master-check-all" title="전체 선택" /></th>
+                    <th class="col-num">#</th>
+                    <th style="width: 140px;">설비코드 (Machine)</th>
+                    <th style="min-width: 170px;">설비명 (Name)</th>
+                    <th style="min-width: 150px;">공장 (Factory)</th>
+                    <th style="min-width: 170px;">라인 (Line)</th>
+                    <th style="min-width: 160px;">공정 (Process)</th>
+                    <th style="width: 120px;">주기유형 (CycleType)</th>
+                    <th style="width: 100px;">주기 (Cycle)</th>
+                    <th style="width: 90px;">상태 (Status)</th>
+                    <th style="width: 140px;">작업자 (EventUser)</th>
+                    <th style="width: 170px;">수정일시 (EventTime)</th>
+                    <th style="width: 100px;">행 상태</th>
+                  </tr>
+                </thead>
+                <tbody id="machine-master-sheet-tbody"></tbody>
               </table>
             </div>
           </article>
@@ -1972,8 +2030,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-6"></script>
-  <script src="/static/js/app.js?v=20270102-26"></script>
+  <script src="/static/js/api.js?v=20270102-7"></script>
+  <script src="/static/js/app.js?v=20270102-27"></script>
 </body>
 
 </html>

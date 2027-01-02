@@ -45,6 +45,7 @@ from app.schemas.mes_schemas import (
     LotReleaseRequest,
     LotStopRequest,
     MachineReleaseRequest,
+    MachineSaveRequest,
     MachineStopRequest,
     ManagementSaveRequest,
     ManagementSpecSaveRequest,
@@ -1863,6 +1864,55 @@ def delete_warehouse(db: Session, warehouse_code: str) -> dict:
     db.delete(existing)
     db.commit()
     return {"ok": True, "WhereHouse": warehouse_code, "message": f"창고 {warehouse_code} 삭제 완료"}
+
+
+# ---------- 설비(dbo.Machine) 기준정보 관리 ----------
+def save_machine(db: Session, payload: MachineSaveRequest) -> dict:
+    code = payload.Machine.strip()
+    name = payload.Name.strip()
+    cycle_type = payload.CycleType.strip()
+    if not code or not name or not cycle_type:
+        raise HTTPException(status_code=400, detail="설비코드, 설비명, 주기유형을 모두 입력하세요.")
+    if not db.query(Factory).filter(Factory.Factory == payload.Factory).first():
+        raise HTTPException(status_code=400, detail=f"공장코드가 없습니다. [Factory = {payload.Factory}]")
+    line = db.query(Line).filter(Line.Line == payload.Line).first()
+    if not line:
+        raise HTTPException(status_code=400, detail=f"라인코드가 없습니다. [Line = {payload.Line}]")
+    if line.Factory != payload.Factory:
+        raise HTTPException(status_code=400, detail=f"선택한 라인은 공장 {line.Factory} 소속입니다. [Line = {payload.Line}]")
+    if not db.query(Process).filter(Process.Process == payload.Process).first():
+        raise HTTPException(status_code=400, detail=f"공정코드가 없습니다. [Process = {payload.Process}]")
+
+    machine = db.query(Machine).filter(Machine.Machine == code).first()
+    if machine is None:
+        machine = Machine(Machine=code, StopID=0, Status="WAIT")
+        db.add(machine)
+    machine.Name = name
+    machine.Factory = payload.Factory
+    machine.Line = payload.Line
+    machine.Process = payload.Process
+    machine.CycleType = cycle_type
+    machine.Cycle = payload.Cycle
+    machine.EventTime = datetime.now()
+    machine.EventUser = payload.EventUser.strip() or "SYSTEM"
+    db.commit()
+    return {"ok": True, "Machine": code, "message": f"설비 {code} 저장 완료"}
+
+
+def delete_machine(db: Session, machine_code: str) -> dict:
+    machine = db.query(Machine).filter(Machine.Machine == machine_code).first()
+    if machine is None:
+        raise HTTPException(status_code=404, detail=f"삭제할 설비가 없습니다. [Machine = {machine_code}]")
+    if machine.Status != "WAIT":
+        raise HTTPException(status_code=400, detail=f"설비 {machine_code}은 {machine.Status} 상태라 삭제할 수 없습니다. (WAIT 상태만 가능)")
+    if (
+        db.query(ProcessResult).filter(ProcessResult.Machine == machine_code).first()
+        or db.query(MachineStop).filter(MachineStop.Machine == machine_code).first()
+    ):
+        raise HTTPException(status_code=400, detail=f"설비 {machine_code}은 공정실적 또는 중지 이력이 있어 삭제할 수 없습니다.")
+    db.delete(machine)
+    db.commit()
+    return {"ok": True, "Machine": machine_code, "message": f"설비 {machine_code} 삭제 완료"}
 
 
 # ---------- 창고별 자재재고(dbo.MaterialInventory) 관리 ----------

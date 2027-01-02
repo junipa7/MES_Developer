@@ -261,6 +261,23 @@ class WhereHouseBulkSaveRequest(BaseModel):
     rows: list[WhereHouseSaveRequest]
 
 
+# ---------- 설비 기준정보 (dbo.Machine) ----------
+class MachineSaveRequest(BaseModel):
+    """Status와 StopID는 실적 처리와 설비 중지/해제가 관리하므로 받지 않는다."""
+    Machine: str = Field(..., min_length=1, max_length=50)
+    Name: str = Field(..., min_length=1, max_length=50)
+    Factory: int = Field(..., ge=0, le=32767)
+    Line: int = Field(..., ge=0, le=32767)
+    Process: int = Field(..., ge=0, le=32767)
+    CycleType: str = Field(..., min_length=1, max_length=50)
+    Cycle: int = Field(..., ge=0, le=32767)
+    EventUser: str = Field("SYSTEM", max_length=50)
+
+
+class MachineBulkSaveRequest(BaseModel):
+    rows: list[MachineSaveRequest]
+
+
 # ---------- 창고별 자재재고 (dbo.MaterialInventory) ----------
 class MaterialInventorySaveRequest(BaseModel):
     WhereHouse: str = Field(..., min_length=1, max_length=50)

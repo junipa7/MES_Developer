@@ -13,6 +13,7 @@ const VIEW_META = {
   "defect-rates": { title: "불량율 조회", subtitle: "기간·공장·라인·공정·관리번호별 투입/양품/불량 수량 및 불량율" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
   "machine-stops": { title: "설비 중지 조회", subtitle: "기간·공장·라인·공정·설비별 중지사유 및 중지시간 (dbo.MachineStop)" },
+  "machine-master": { title: "설비 관리 (dbo.Machine)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   warehouses: { title: "창고 관리 (dbo.WhereHouse)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
@@ -45,6 +46,7 @@ const TAB_LABELS = {
   "defect-rates": "불량율 조회",
   machines: "설비 모니터링",
   "machine-stops": "설비 중지 조회",
+  "machine-master": "설비 관리",
   inventory: "창고별 자재재고",
   materials: "자재 관리",
   warehouses: "창고 관리",
@@ -337,6 +339,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "defect-rates") await loadDefectRates(preferredFilters);
     if (currentView === "machines") await loadMachines();
     if (currentView === "machine-stops") await loadMachineStops(preferredFilters);
+    if (currentView === "machine-master") await machineSheet.load();
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
     if (currentView === "warehouses") await warehouseSheet.load();
@@ -2603,6 +2606,107 @@ const warehouseSheet = createSimpleSheet({
   uploadExcel: (file) => api.uploadWarehouseExcel(file, "SYSTEM"),
 });
 
+/* ---------- 설비 관리 (dbo.Machine 스프레드시트) ---------- */
+let machineFactoryOptions = [];
+let machineLineOptions = [];
+let machineProcessOptions = [];
+let machineSavedCodes = new Set();
+
+const machineSheet = createSimpleSheet({
+  label: "dbo.Machine",
+  tbodyId: "machine-master-sheet-tbody",
+  countId: "machine-master-row-count",
+  checkAllId: "machine-master-check-all",
+  searchBtnId: "btn-machine-master-search",
+  addBtnId: "btn-machine-master-add",
+  saveBtnId: "btn-machine-master-save",
+  deleteBtnId: "btn-machine-master-delete",
+  uploadBtnId: "btn-machine-master-upload",
+  excelInputId: "machine-master-excel-input",
+  colSpan: 13,
+  emptyText: "조회된 설비 데이터가 없습니다.",
+  focusSelector: '[data-field="Machine"]',
+  onFieldChange: (row, field) => {
+    if (field === "Factory") row.Line = machineLineOptions.find((line) => line.Factory === row.Factory)?.Line ?? "";
+  },
+  beforeLoad: async () => {
+    [machineFactoryOptions, machineLineOptions, machineProcessOptions] = await Promise.all([
+      api.getFactories(), api.getLines(), api.getProcesses("전체"),
+    ]);
+  },
+  fetchRows: async () => {
+    const machines = await api.getMachines("", "", "", "", 10000);
+    machineSavedCodes = new Set(machines.map((m) => m.Machine.toUpperCase()));
+    return machines;
+  },
+  parseField: (field, value) =>
+    ["Factory", "Line", "Process", "Cycle"].includes(field) && value !== "" ? Number(value) : value,
+  makeNewRow: () => {
+    const line = machineLineOptions[0];
+    return {
+      Machine: "",
+      Name: "",
+      Factory: line?.Factory ?? "",
+      Line: line?.Line ?? "",
+      Process: machineProcessOptions[0]?.Process ?? "",
+      CycleType: "w",
+      Cycle: 1,
+      Status: "WAIT",
+      EventUser: "SYSTEM",
+      EventTime: null,
+    };
+  },
+  renderCells: (row, idx) => {
+    const textCell = (field, placeholder, cls = "", attrs = "") =>
+      `<td><input type="text" maxlength="50" class="sheet-cell-input ${cls}" data-idx="${idx}" data-field="${field}" value="${escapeHtml(row[field] || "")}" placeholder="${placeholder}" ${attrs} /></td>`;
+    const selectCell = (field, items) => {
+      const known = items.some((item) => item[field] === row[field]);
+      const options = items.map((item) =>
+        `<option value="${item[field]}" ${item[field] === row[field] ? "selected" : ""}>${item[field]} · ${escapeHtml(item.Name)}</option>`);
+      if (!known) {
+        options.unshift(`<option value="${escapeHtml(row[field])}" selected>${row[field] === "" ? "선택" : `${escapeHtml(row[field])} · 미등록`}</option>`);
+      }
+      return `<td><select class="sheet-cell-select" data-idx="${idx}" data-field="${field}">${options.join("")}</select></td>`;
+    };
+    return `
+      ${textCell("Machine", "설비코드", "mono", row._isNew ? "" : "readonly")}
+      ${textCell("Name", "설비명")}
+      ${selectCell("Factory", machineFactoryOptions)}
+      ${selectCell("Line", machineLineOptions.filter((line) => line.Factory === row.Factory))}
+      ${selectCell("Process", machineProcessOptions)}
+      ${textCell("CycleType", "예: w", "mono")}
+      <td><input type="number" min="0" max="32767" class="sheet-cell-input mono" data-idx="${idx}" data-field="Cycle" value="${escapeHtml(row.Cycle)}" /></td>
+      <td class="sheet-cell-readonly">${badge(row.Status)}</td>
+      ${textCell("EventUser", "작업자")}`;
+  },
+  validateAndBuild: (row) => {
+    const code = String(row.Machine || "").trim();
+    const name = String(row.Name || "").trim();
+    const cycleType = String(row.CycleType || "").trim();
+    if (!code) return { error: "설비코드(Machine)를 입력하세요." };
+    if (row._isNew && machineSavedCodes.has(code.toUpperCase())) return { error: `이미 등록된 설비코드입니다. [${code}]` };
+    if (!name) return { error: `설비명(Name)을 입력하세요. [${code}]` };
+    if (row.Factory === "" || row.Line === "" || row.Process === "") return { error: `공장, 라인, 공정을 선택하세요. [${code}]` };
+    if (!cycleType) return { error: `주기유형(CycleType)을 입력하세요. [${code}]` };
+    if (!Number.isInteger(row.Cycle) || row.Cycle < 0 || row.Cycle > 32767) return { error: `주기(Cycle)는 0~32767 정수여야 합니다. [${code}]` };
+    return {
+      payload: {
+        Machine: code,
+        Name: name,
+        Factory: row.Factory,
+        Line: row.Line,
+        Process: row.Process,
+        CycleType: cycleType,
+        Cycle: row.Cycle,
+        EventUser: String(row.EventUser || "").trim() || "SYSTEM",
+      },
+    };
+  },
+  saveBulk: (rows) => api.saveMachinesBulk(rows),
+  deleteRow: (row) => api.deleteMachine(row.Machine),
+  uploadExcel: (file) => api.uploadMachineExcel(file, "SYSTEM"),
+});
+
 /* ---------- 5-2. 자재이동 (dbo.MaterialMove) ---------- */
 let mmRows = [];
 let mmMetaLoaded = false;
@@ -4736,6 +4840,7 @@ function bindEvents() {
   inventorySheet.bind();
   materialSheet.bind();
   warehouseSheet.bind();
+  machineSheet.bind();
   document.getElementById("mm-from-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-mgmt").addEventListener("change", loadMaterialMoveView);

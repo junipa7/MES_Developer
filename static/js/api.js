@@ -24,6 +24,7 @@ const DELETE_PATH_KEY_MAP = [
   [/^\/api\/managements\/([^/?#]+)/, "Management"],
   [/^\/api\/defects\/([^/?#]+)/, "Defect"],
   [/^\/api\/alarms\/([^/?#]+)/, "Alarm"],
+  [/^\/api\/machines\/(?!(?:bulk|stop|release|excel-upload)(?:[/?#]|$))([^/?#]+)/, "Machine"],
 ];
 
 function _extractCompositeDeleteKeys(path) {
@@ -603,6 +604,16 @@ const api = {
     const qs = params.toString();
     return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
   },
+  saveMachinesBulk: (rows) =>
+    api.request("/api/machines/bulk", { method: "POST", body: JSON.stringify({ rows }) }),
+  deleteMachine: (machine) =>
+    api.request(`/api/machines/${encodeURIComponent(machine)}`, { method: "DELETE" }),
+  uploadMachineExcel: (file, eventUser = "SYSTEM") =>
+    _uploadExcel(
+      `/api/machines/excel-upload?event_user=${encodeURIComponent(eventUser)}`,
+      "UPLOAD MACHINE",
+      file
+    ),
   getMachineStops: ({ startDate = "", endDate = "", factory = "", line = "", process = "", machine = "" } = {}) => {
     const params = new URLSearchParams();
     if (startDate) params.set("start_date", startDate);

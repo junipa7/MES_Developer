@@ -111,7 +111,7 @@ def list_machines(
     line: Optional[int] = Query(None),
     process: Optional[int] = Query(None),
     status: Optional[str] = Query(None),
-    limit: int = Query(120, ge=1, le=1000),
+    limit: int = Query(120, ge=1, le=10000),
     db: Session = Depends(get_db),
 ):
     factories = {f.Factory: f.Name for f in db.query(Factory).all()}
@@ -138,9 +138,12 @@ def list_machines(
             "LineName": lines.get(m.Line, f"라인 {m.Line}"),
             "Process": m.Process,
             "ProcessName": procs.get(m.Process, str(m.Process)),
+            "CycleType": m.CycleType,
+            "Cycle": m.Cycle,
             "Status": m.Status,
             "StopID": m.StopID,
             "EventTime": m.EventTime.isoformat() if m.EventTime else None,
+            "EventUser": m.EventUser,
         }
         for m in rows
     ]
