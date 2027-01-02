@@ -948,6 +948,7 @@ body.sidebar-resizing {
   color: var(--text);
 }
 
+.kpi-value-text { font-size: 22px; line-height: 40px; }
 .kpi-value.success { color: var(--success); }
 .kpi-value.accent { color: var(--primary); }
 .kpi-value.danger { color: var(--danger-text); }
@@ -1441,6 +1442,13 @@ th {
   color: var(--text-secondary);
   font-weight: 600;
   font-size: 12px;
+}
+
+td.cell-wrap {
+  min-width: 180px;
+  max-width: 360px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 tfoot td {

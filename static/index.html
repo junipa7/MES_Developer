@@ -9,7 +9,7 @@
     // 첫 화면이 그려지기 전에 저장된 테마를 적용해 깜빡임을 막는다.
     try { if (localStorage.getItem("mes-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) { }
   </script>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-12" />
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-13" />
 </head>
 
 <body>
@@ -179,6 +179,9 @@
           <div class="nav-sublist" id="nav-children-equipment" role="group">
             <button class="nav-item nav-sub-item" data-view="machines">
               <span class="nav-dot"></span>설비 모니터링 (Machine)
+            </button>
+            <button class="nav-item nav-sub-item" data-view="machine-stops">
+              <span class="nav-dot"></span>설비 중지 조회 (MachineStop)
             </button>
           </div>
         </div>
@@ -625,6 +628,82 @@
             </div>
           </div>
           <div id="machine-grid" class="eqp-grid"></div>
+        </section>
+
+        <!-- 설비: 설비 중지 조회 -->
+        <section id="view-machine-stops" class="view">
+          <form id="mst-form" class="toolbar">
+            <div class="filter-group">
+              <label for="mst-start">기간</label>
+              <input type="date" id="mst-start" />
+              <span>~</span>
+              <input type="date" id="mst-end" aria-label="종료일" />
+              <div class="dr-preset-group">
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="1">오늘</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="7">7일</button>
+                <button type="button" class="btn btn-secondary btn-sm dr-preset-btn" data-days="30">30일</button>
+              </div>
+            </div>
+            <div class="filter-group">
+              <label for="mst-factory">공장</label>
+              <select id="mst-factory"><option value="">전체</option></select>
+              <label for="mst-line">라인</label>
+              <select id="mst-line"><option value="">전체</option></select>
+              <label for="mst-process">공정</label>
+              <select id="mst-process"><option value="">전체</option></select>
+              <label for="mst-machine">설비</label>
+              <select id="mst-machine"><option value="">전체</option></select>
+              <button type="submit" class="btn btn-primary">조회</button>
+            </div>
+          </form>
+
+          <div class="kpi-grid">
+            <article class="kpi-card">
+              <div class="kpi-label">중지 건수</div>
+              <div class="kpi-value" id="mst-kpi-count">-</div>
+              <div class="kpi-meta" id="mst-kpi-machines">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">미해제 (중지 중)</div>
+              <div class="kpi-value danger" id="mst-kpi-ongoing">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">총 중지시간</div>
+              <div class="kpi-value kpi-value-text" id="mst-kpi-total">-</div>
+            </article>
+            <article class="kpi-card">
+              <div class="kpi-label">평균 중지시간</div>
+              <div class="kpi-value kpi-value-text" id="mst-kpi-avg">-</div>
+            </article>
+          </div>
+
+          <article class="panel">
+            <div class="panel-header">
+              <h2>설비 중지 이력 (dbo.MachineStop)</h2>
+              <span class="sheet-hint" id="mst-now"></span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>상태</th>
+                    <th>설비</th>
+                    <th>공장 / 라인</th>
+                    <th>공정</th>
+                    <th>중지코드</th>
+                    <th>중지사유</th>
+                    <th class="dr-num">중지시간</th>
+                    <th>중지일시</th>
+                    <th>중지작업자</th>
+                    <th>해제일시</th>
+                    <th>해제사유</th>
+                    <th>해제작업자</th>
+                  </tr>
+                </thead>
+                <tbody id="mst-tbody"></tbody>
+              </table>
+            </div>
+          </article>
         </section>
 
         <!-- 5-1. 창고별 자재재고 (dbo.MaterialInventory Spreadsheet) -->
@@ -1749,8 +1828,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-4"></script>
-  <script src="/static/js/app.js?v=20270102-23"></script>
+  <script src="/static/js/api.js?v=20270102-5"></script>
+  <script src="/static/js/app.js?v=20270102-24"></script>
 </body>
 
 </html>

@@ -588,14 +588,26 @@ const api = {
     api.request("/api/spec-results", { method: "POST", body: JSON.stringify(body) }),
 
   // 설비
-  getMachines: (factory = "", status = "", line = "", process = "") => {
+  getMachines: (factory = "", status = "", line = "", process = "", limit = "") => {
     const params = new URLSearchParams();
     if (factory) params.set("factory", factory);
     if (status) params.set("status", status);
     if (line) params.set("line", line);
     if (process) params.set("process", process);
+    if (limit) params.set("limit", limit);
     const qs = params.toString();
     return api.request(`/api/machines${qs ? `?${qs}` : ""}`);
+  },
+  getMachineStops: ({ startDate = "", endDate = "", factory = "", line = "", process = "", machine = "" } = {}) => {
+    const params = new URLSearchParams();
+    if (startDate) params.set("start_date", startDate);
+    if (endDate) params.set("end_date", endDate);
+    if (factory) params.set("factory", factory);
+    if (line) params.set("line", line);
+    if (process) params.set("process", process);
+    if (machine) params.set("machine", machine);
+    const qs = params.toString();
+    return api.request(`/api/machine-stops${qs ? `?${qs}` : ""}`);
   },
   stopMachine: (body) =>
     api.request("/api/machines/stop", { method: "POST", body: JSON.stringify(body) }),

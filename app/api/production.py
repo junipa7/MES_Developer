@@ -1,4 +1,5 @@
 """공정실적(ProcessResult), 검사실적(SpecResult), 설비(Machine) 관리 API."""
+from datetime import date
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
@@ -153,6 +154,27 @@ def stop_machine(payload: MachineStopRequest, db: Session = Depends(get_db)):
 @router.post("/machines/release")
 def release_machine(payload: MachineReleaseRequest, db: Session = Depends(get_db)):
     return mes_service.release_machine(db, payload)
+
+
+@router.get("/machine-stops")
+def read_machine_stops(
+    start_date: Optional[date] = Query(None),
+    end_date: Optional[date] = Query(None),
+    factory: Optional[int] = Query(None),
+    line: Optional[int] = Query(None),
+    process: Optional[int] = Query(None),
+    machine: Optional[str] = Query(None),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_machine_stops(
+        db,
+        start_date=start_date,
+        end_date=end_date,
+        factory=factory,
+        line=line,
+        process=process,
+        machine=machine,
+    )
 
 
 @router.get("/machines/{machine_code}/stops")

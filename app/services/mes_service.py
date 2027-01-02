@@ -1,7 +1,7 @@
 """MESDB 핵심 비즈니스 로직 서비스 (MSSQL 저장프로시저 연동 + SQLite 데모 호환)."""
 from datetime import datetime, date, timedelta
 from fastapi import HTTPException
-from sqlalchemy import func, text
+from sqlalchemy import func, or_, text
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -986,6 +986,87 @@ def release_machine(db: Session, payload: MachineReleaseRequest) -> dict:
         machine.EventUser = payload.EventUser
     db.commit()
     return {"ok": True, "message": "설비 중지가 해제되었습니다."}
+
+
+def get_machine_stops(
+    db: Session,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    factory: int | None = None,
+    line: int | None = None,
+    process: int | None = None,
+    machine: str | None = None,
+) -> dict:
+    """설비 중지 이력 조회.
+
+    기간과 겹치는 중지를 모두 포함하므로, 기간 전에 시작해 아직 해제되지 않은 중지도 조회된다.
+    중지시간은 기간으로 자르지 않은 전체 시간이며, 미해제 건은 현재시간까지로 계산한다.
+    """
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=400, detail="시작일이 종료일보다 클 수 없습니다.")
+
+    # StopTime은 SP가 DB 서버의 GETDATE()로 기록하므로 현재시간도 같은 시계를 사용한다.
+    now = db.execute(text("SELECT GETDATE()")).scalar() if _is_mssql() else datetime.now()
+
+    q = (
+        db.query(MachineStop, Machine, Factory.Name, Line.Name, Process.Name)
+        .outerjoin(Machine, Machine.Machine == MachineStop.Machine)
+        .outerjoin(Factory, Factory.Factory == Machine.Factory)
+        .outerjoin(Line, Line.Line == Machine.Line)
+        .outerjoin(Process, Process.Process == Machine.Process)
+    )
+    if start_date:
+        q = q.filter(or_(
+            MachineStop.Status == "STOP",
+            MachineStop.ReleaseTime >= datetime.combine(start_date, datetime.min.time()),
+        ))
+    if end_date:
+        q = q.filter(MachineStop.StopTime < datetime.combine(end_date + timedelta(days=1), datetime.min.time()))
+    if factory is not None:
+        q = q.filter(Machine.Factory == factory)
+    if line is not None:
+        q = q.filter(Machine.Line == line)
+    if process is not None:
+        q = q.filter(Machine.Process == process)
+    if machine:
+        q = q.filter(MachineStop.Machine == machine)
+
+    items = []
+    for stop, mc, factory_name, line_name, process_name in q.order_by(
+        MachineStop.StopTime.desc(), MachineStop.StopID.desc()
+    ).all():
+        ongoing = stop.Status == "STOP"
+        stop_seconds = max(int(((now if ongoing else stop.ReleaseTime) - stop.StopTime).total_seconds()), 0)
+        items.append({
+            "StopID": stop.StopID,
+            "Machine": stop.Machine,
+            "MachineName": mc.Name if mc else stop.Machine,
+            "FactoryName": factory_name or "-",
+            "LineName": line_name or "-",
+            "ProcessName": process_name or "-",
+            "StopCode": stop.StopCode,
+            "Ongoing": ongoing,
+            "StopReason": stop.StopReason,
+            "StopWorker": stop.StopWorker,
+            "StopTime": stop.StopTime.isoformat(),
+            "ReleaseTime": None if ongoing else stop.ReleaseTime.isoformat(),
+            "ReleaseReason": stop.ReleaseReason,
+            "ReleaseWorker": stop.ReleaseWorker,
+            "StopSeconds": stop_seconds,
+        })
+
+    total_seconds = sum(item["StopSeconds"] for item in items)
+    return {
+        "now": now.isoformat(),
+        "summary": {
+            "count": len(items),
+            "ongoing_count": sum(item["Ongoing"] for item in items),
+            "machine_count": len({item["Machine"] for item in items}),
+            "total_seconds": total_seconds,
+            "avg_seconds": total_seconds // len(items) if items else 0,
+        },
+        "items": items,
+    }
 
 
 # ---------- 코드 조회 & 공정(dbo.Process) 관리 ----------

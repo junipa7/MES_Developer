@@ -12,6 +12,7 @@ const VIEW_META = {
   "process-results": { title: "최근 공정실적 이력", subtitle: "최근 완료된 공정실적 (dbo.ProcessResult)" },
   "defect-rates": { title: "불량율 조회", subtitle: "기간·공장·라인·공정·관리번호별 투입/양품/불량 수량 및 불량율" },
   machines: { title: "설비 모니터링", subtitle: "공장/상태별 설비 조회 및 중지/해제 (MachineStop_Stop/Release)" },
+  "machine-stops": { title: "설비 중지 조회", subtitle: "기간·공장·라인·공정·설비별 중지사유 및 중지시간 (dbo.MachineStop)" },
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   warehouses: { title: "창고 관리 (dbo.WhereHouse)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
@@ -42,6 +43,7 @@ const TAB_LABELS = {
   "process-results": "공정실적 이력",
   "defect-rates": "불량율 조회",
   machines: "설비 모니터링",
+  "machine-stops": "설비 중지 조회",
   inventory: "창고별 자재재고",
   materials: "자재 관리",
   warehouses: "창고 관리",
@@ -65,6 +67,7 @@ const TAB_FILTER_IDS = {
   lots: ["lot-factory-filter", "lot-line-filter", "lot-status-filter"],
   "defect-rates": ["dr-start", "dr-end", "dr-factory", "dr-line", "dr-process", "dr-management"],
   machines: ["machine-factory-filter", "machine-line-filter", "machine-status-filter"],
+  "machine-stops": ["mst-start", "mst-end", "mst-factory", "mst-line", "mst-process", "mst-machine"],
   inventory: ["inv-wh-filter"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
   bom: ["bom-mgmt-filter"],
@@ -331,6 +334,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "process-results") await loadProcessResultHistory();
     if (currentView === "defect-rates") await loadDefectRates(preferredFilters);
     if (currentView === "machines") await loadMachines();
+    if (currentView === "machine-stops") await loadMachineStops(preferredFilters);
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
     if (currentView === "warehouses") await warehouseSheet.load();
@@ -890,14 +894,30 @@ function syncDefectRateLines(value) {
   setFilterOptions(document.getElementById("dr-line"), lines.map((ln) => [ln.Line, ln.Name]), value);
 }
 
-function updateDefectRatePresets() {
-  const start = document.getElementById("dr-start").value;
-  const end = document.getElementById("dr-end").value;
-  document.querySelectorAll(".dr-preset-btn[data-days]").forEach((btn) => {
+function updatePeriodPresets(prefix) {
+  const start = document.getElementById(`${prefix}-start`).value;
+  const end = document.getElementById(`${prefix}-end`).value;
+  document.querySelectorAll(`#${prefix}-form [data-days]`).forEach((btn) => {
     const active = end === localDateString() && start === localDateString(Number(btn.dataset.days) - 1);
     btn.classList.toggle("active", active);
     btn.setAttribute("aria-pressed", String(active));
   });
+}
+
+// 조회 폼 공통: 조회 버튼, 기간 입력, 기간 바로가기 버튼
+function bindPeriodForm(prefix) {
+  const start = document.getElementById(`${prefix}-start`);
+  const end = document.getElementById(`${prefix}-end`);
+  document.getElementById(`${prefix}-form`).addEventListener("submit", (event) => {
+    event.preventDefault();
+    refreshCurrentView();
+  });
+  [start, end].forEach((input) => input.addEventListener("change", () => updatePeriodPresets(prefix)));
+  document.querySelectorAll(`#${prefix}-form [data-days]`).forEach((btn) => btn.addEventListener("click", () => {
+    start.value = localDateString(Number(btn.dataset.days) - 1);
+    end.value = localDateString();
+    refreshCurrentView();
+  }));
 }
 
 async function loadDefectRates(preferred = {}) {
@@ -918,7 +938,7 @@ async function loadDefectRates(preferred = {}) {
     field("start").value = localDateString(29);
     field("end").value = localDateString();
   }
-  updateDefectRatePresets();
+  updatePeriodPresets("dr");
 
   const data = await api.getDefectRates({
     startDate: field("start").value,
@@ -979,17 +999,8 @@ function renderDefectRates() {
 }
 
 function bindDefectRateEvents() {
-  document.getElementById("dr-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    refreshCurrentView();
-  });
+  bindPeriodForm("dr");
   document.getElementById("dr-factory").addEventListener("change", () => syncDefectRateLines());
-  ["dr-start", "dr-end"].forEach((id) => document.getElementById(id).addEventListener("change", updateDefectRatePresets));
-  document.querySelectorAll(".dr-preset-btn[data-days]").forEach((btn) => btn.addEventListener("click", () => {
-    document.getElementById("dr-start").value = localDateString(Number(btn.dataset.days) - 1);
-    document.getElementById("dr-end").value = localDateString();
-    refreshCurrentView();
-  }));
   document.querySelectorAll("[data-dr-group]").forEach((btn) => btn.addEventListener("click", () => {
     defectRateGroup = btn.dataset.drGroup;
     renderDefectRates();
@@ -1055,6 +1066,111 @@ async function releaseMachineAction(stopId, machineCode) {
   } catch (err) {
     toast(err.message, "error");
   }
+}
+
+/* ---------- 설비 중지 조회 ---------- */
+let machineStopLoaded = false;
+let machineStopLines = [];
+let machineStopMachines = [];
+let machineStopRevision = 0;
+
+function formatDuration(totalSeconds) {
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  if (days) return `${days}일 ${hours}시간 ${minutes}분`;
+  if (hours) return `${hours}시간 ${minutes}분`;
+  return `${minutes}분 ${totalSeconds % 60}초`;
+}
+
+function fmtDateTime(iso) {
+  return iso ? iso.slice(0, 19).replace("T", " ") : "-";
+}
+
+function syncMachineStopLines(value) {
+  const factory = document.getElementById("mst-factory").value;
+  const lines = machineStopLines.filter((ln) => !factory || String(ln.Factory) === factory);
+  setFilterOptions(document.getElementById("mst-line"), lines.map((ln) => [ln.Line, ln.Name]), value);
+}
+
+function syncMachineStopMachines(value) {
+  const matches = (name, code) => {
+    const selected = document.getElementById(`mst-${name}`).value;
+    return !selected || String(code) === selected;
+  };
+  const machines = machineStopMachines.filter((m) =>
+    matches("factory", m.Factory) && matches("line", m.Line) && matches("process", m.Process));
+  setFilterOptions(document.getElementById("mst-machine"), machines.map((m) => [m.Machine, m.Name]), value);
+}
+
+async function loadMachineStops(preferred = {}) {
+  const revision = ++machineStopRevision;
+  const field = (name) => document.getElementById(`mst-${name}`);
+  const [factories, lines, processes, machines] = await Promise.all([
+    api.getFactories(), api.getLines(), api.getProcesses(), api.getMachines("", "", "", "", 1000),
+  ]);
+  if (revision !== machineStopRevision) return;
+
+  machineStopLines = lines;
+  machineStopMachines = machines;
+  setFilterOptions(field("factory"), factories.map((f) => [f.Factory, f.Name]), preferred["mst-factory"]);
+  syncMachineStopLines(preferred["mst-line"]);
+  setFilterOptions(field("process"), processes.map((p) => [p.Process, p.Name]), preferred["mst-process"]);
+  syncMachineStopMachines(preferred["mst-machine"]);
+  // 최초 조회는 오늘을 포함한 최근 30일
+  if (!machineStopLoaded && !field("start").value && !field("end").value) {
+    field("start").value = localDateString(29);
+    field("end").value = localDateString();
+  }
+  updatePeriodPresets("mst");
+
+  const data = await api.getMachineStops({
+    startDate: field("start").value,
+    endDate: field("end").value,
+    factory: field("factory").value,
+    line: field("line").value,
+    process: field("process").value,
+    machine: field("machine").value,
+  });
+  if (revision !== machineStopRevision) return;
+  machineStopLoaded = true;
+  renderMachineStops(data);
+}
+
+function renderMachineStops({ now, summary, items }) {
+  document.getElementById("mst-kpi-count").textContent = summary.count.toLocaleString();
+  document.getElementById("mst-kpi-machines").textContent = `설비 ${summary.machine_count.toLocaleString()}대`;
+  document.getElementById("mst-kpi-ongoing").textContent = summary.ongoing_count.toLocaleString();
+  document.getElementById("mst-kpi-total").textContent = formatDuration(summary.total_seconds);
+  document.getElementById("mst-kpi-avg").textContent = formatDuration(summary.avg_seconds);
+  document.getElementById("mst-now").textContent = `미해제 중지는 현재시간(${fmtDateTime(now)})까지로 계산`;
+  document.getElementById("mst-tbody").innerHTML = items.length
+    ? items.map((s) => `
+        <tr>
+          <td>${badge(s.Ongoing ? "중지" : "해제")}</td>
+          <td>${escapeHtml(s.MachineName)} <span class="mono">(${escapeHtml(s.Machine)})</span></td>
+          <td>${escapeHtml(s.FactoryName)} / ${escapeHtml(s.LineName)}</td>
+          <td>${escapeHtml(s.ProcessName)}</td>
+          <td>${escapeHtml(s.StopCode)}</td>
+          <td class="cell-wrap">${escapeHtml(s.StopReason)}</td>
+          <td class="dr-num"${s.Ongoing ? ' style="color:var(--danger-text)"' : ""}><strong>${formatDuration(s.StopSeconds)}</strong></td>
+          <td class="mono">${fmtDateTime(s.StopTime)}</td>
+          <td>${escapeHtml(s.StopWorker)}</td>
+          <td class="mono">${fmtDateTime(s.ReleaseTime)}</td>
+          <td class="cell-wrap">${escapeHtml(s.ReleaseReason || "-")}</td>
+          <td>${escapeHtml(s.ReleaseWorker || "-")}</td>
+        </tr>`).join("")
+    : `<tr><td colspan="12" class="empty-state">조회 조건에 해당하는 설비 중지 이력이 없습니다.</td></tr>`;
+}
+
+function bindMachineStopEvents() {
+  bindPeriodForm("mst");
+  document.getElementById("mst-factory").addEventListener("change", () => {
+    syncMachineStopLines();
+    syncMachineStopMachines();
+  });
+  ["mst-line", "mst-process"].forEach((id) =>
+    document.getElementById(id).addEventListener("change", () => syncMachineStopMachines()));
 }
 
 /* ---------- 5. 창고별 자재재고 (dbo.MaterialInventory) / 관리번호별 BOM (dbo.BillOfMaterial) ---------- */
@@ -4341,6 +4457,7 @@ function bindEvents() {
   bindSidebarToggle();
   bindThemeToggle();
   bindDefectRateEvents();
+  bindMachineStopEvents();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null
