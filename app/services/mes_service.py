@@ -189,9 +189,9 @@ def get_dashboard_summary(db: Session) -> dict:
         .filter(Lot.EventTime >= daily_start_time, Lot.EventTime < daily_end_time)
         .all()
     )
-    daily_dates = [
+    daily_dates = [  # 최근 일자가 먼저 오는 역순
         (daily_end_date - timedelta(days=offset)).isoformat()
-        for offset in range(13, -1, -1)
+        for offset in range(14)
     ]
     daily_quantities: dict[str, dict[str, int]] = {}
     for lot_management, input_qty, event_time in daily_lots:
