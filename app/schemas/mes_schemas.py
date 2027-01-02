@@ -1,6 +1,6 @@
 """MESDB Pydantic 요청/응답 스키마 정의."""
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 
@@ -321,6 +321,19 @@ class MaterialMoveExecuteRequest(BaseModel):
     MoveStatus: str = Field("정상", max_length=50)
     EventUser: str = Field("SYSTEM", max_length=50)
     items: list[MaterialMoveItem] = Field(..., min_length=1)
+
+
+# ---------- 입고처리 (통합창고) ----------
+class MaterialReceiptItem(BaseModel):
+    Material: str = Field(..., min_length=1, max_length=50)
+    Qty: int = Field(..., ge=0, le=100_000_000)  # 필요 수량
+
+
+class MaterialReceiptRequest(BaseModel):
+    Management: str = Field(..., min_length=1, max_length=50)
+    Mode: Literal["차이", "전체"]  # 차이: 필요 수량 - 현재 재고, 전체: 필요 수량 그대로
+    EventUser: str = Field("SYSTEM", max_length=50)
+    items: list[MaterialReceiptItem] = Field(..., min_length=1)
 
 
 # ---------- 기종별 사양입력 (dbo.ManagementSpec) ----------

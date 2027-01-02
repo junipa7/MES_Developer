@@ -521,6 +521,10 @@ const api = {
   },
   executeMaterialMoves: (body) =>
     api.request("/api/material-moves/execute", { method: "POST", body: JSON.stringify(body) }),
+  getReceiptMaterials: (management) =>
+    api.request(`/api/material-receipts/bom-materials?management=${encodeURIComponent(management)}`),
+  receiveMaterials: (body) =>
+    api.request("/api/material-receipts", { method: "POST", body: JSON.stringify(body) }),
   getMaterialMoves: (limit = 50) => api.request(`/api/material-moves?limit=${limit}`),
 
   // 투입계획 / LOT

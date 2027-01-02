@@ -49,6 +49,7 @@ from app.schemas.mes_schemas import (
     MaterialInventoryBulkSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
+    MaterialReceiptRequest,
     ProcessBulkSaveRequest,
     ProcessSaveRequest,
     RoutingBulkSaveRequest,
@@ -1583,6 +1584,20 @@ def execute_material_moves(
     db: Session = Depends(get_db),
 ):
     return mes_service.execute_material_moves(db, payload)
+
+
+# ---------- 입고처리 (통합창고) ----------
+@router.get("/material-receipts/bom-materials")
+def get_receipt_materials(
+    management: str = Query(..., description="기종 (관리번호)"),
+    db: Session = Depends(get_db),
+):
+    return mes_service.get_receipt_materials(db, management=management)
+
+
+@router.post("/material-receipts")
+def receive_materials(payload: MaterialReceiptRequest, db: Session = Depends(get_db)):
+    return mes_service.receive_materials(db, payload)
 
 
 @router.get("/material-moves")

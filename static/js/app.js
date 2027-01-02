@@ -17,6 +17,7 @@ const VIEW_META = {
   inventory: { title: "창고별 자재재고 (dbo.MaterialInventory)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   materials: { title: "자재 관리 (dbo.Material)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
   warehouses: { title: "창고 관리 (dbo.WhereHouse)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload" },
+  "material-receipt": { title: "입고처리", subtitle: "기종 BOM 기준 통합창고 자재 입고 (dbo.MaterialInventory_Create)" },
   "material-move": { title: "자재이동 (dbo.MaterialMove)", subtitle: "이동전/이동후 창고 및 대상기종 선택 · BOM 자재 이동 (dbo.MaterialMove_Moving)" },
   "material-move-history": { title: "최근 자재이동 이력", subtitle: "최근 처리된 자재이동 이력 (dbo.MaterialMove)" },
   bom: { title: "관리번호별 BOM (dbo.BillOfMaterial)", subtitle: "스프레드시트 편집 · 추가 / 저장 / 삭제 / Excel Upload (BillOfMaterial_Treeview / Save / Delete)" },
@@ -50,6 +51,7 @@ const TAB_LABELS = {
   inventory: "창고별 자재재고",
   materials: "자재 관리",
   warehouses: "창고 관리",
+  "material-receipt": "입고처리",
   "material-move": "자재이동",
   "material-move-history": "자재이동 이력",
   bom: "관리번호별 BOM",
@@ -73,6 +75,7 @@ const TAB_FILTER_IDS = {
   machines: ["machine-factory-filter", "machine-line-filter", "machine-status-filter"],
   "machine-stops": ["mst-start", "mst-end", "mst-factory", "mst-line", "mst-process", "mst-machine"],
   inventory: ["inv-wh-filter"],
+  "material-receipt": ["mr-mgmt", "mr-sets", "mr-mode"],
   "material-move": ["mm-from-wh", "mm-to-wh", "mm-mgmt"],
   bom: ["bom-mgmt-filter"],
   "management-specs": ["mspec-mgmt-select"],
@@ -343,6 +346,7 @@ async function refreshCurrentView(preferredFilters = {}) {
     if (currentView === "inventory") await loadInventorySheet();
     if (currentView === "materials") await materialSheet.load();
     if (currentView === "warehouses") await warehouseSheet.load();
+    if (currentView === "material-receipt") await loadMaterialReceiptView(preferredFilters["mr-mgmt"]);
     if (currentView === "material-move") await loadMaterialMoveView();
     if (currentView === "material-move-history") await loadMaterialMoveHistoryView();
     if (currentView === "bom") await loadBomSheet(preferredFilters["bom-mgmt-filter"]);
@@ -2707,6 +2711,126 @@ const machineSheet = createSimpleSheet({
   uploadExcel: (file) => api.uploadMachineExcel(file, "SYSTEM"),
 });
 
+/* ---------- 입고처리 (통합창고) ---------- */
+let mrRows = [];
+let mrWarehouseName = "";
+
+async function loadMaterialReceiptView(preferredMgmt) {
+  const select = document.getElementById("mr-mgmt");
+  const selected = preferredMgmt || select.value;
+  const managements = await api.getManagements("전체");
+  select.innerHTML = managements
+    .map((m) => `<option value="${escapeHtml(m.Management)}">${escapeHtml(m.Management)} · ${escapeHtml(m.Name)}</option>`)
+    .join("");
+  if (managements.some((m) => m.Management === selected)) select.value = selected;
+  await loadReceiptMaterials();
+}
+
+async function loadReceiptMaterials() {
+  const management = document.getElementById("mr-mgmt").value;
+  mrRows = [];
+  renderMaterialReceipt();
+  if (!management) return;
+  const data = await api.getReceiptMaterials(management);
+  if (management !== document.getElementById("mr-mgmt").value) return; // 그 사이 다른 기종을 선택함
+  mrWarehouseName = data.WhereHouseName;
+  document.getElementById("mr-warehouse").textContent = `${data.WhereHouseName} (${data.WhereHouse})`;
+  mrRows = data.items;
+  applyReceiptSets();
+}
+
+function applyReceiptSets() {
+  const sets = Math.max(Math.trunc(Number(document.getElementById("mr-sets").value)) || 0, 0);
+  mrRows.forEach((r) => { r.RequiredQty = r.BomQty * sets; });
+  renderMaterialReceipt();
+}
+
+function receiptQty(row) {
+  const isFull = document.getElementById("mr-mode").value === "전체";
+  return isFull ? row.RequiredQty : Math.max(row.RequiredQty - row.StockQty, 0);
+}
+
+function renderMaterialReceipt() {
+  document.getElementById("mr-row-count").textContent = `${mrRows.length}건`;
+  document.getElementById("mr-sheet-tbody").innerHTML = mrRows.length
+    ? mrRows.map((r, idx) => `
+        <tr data-idx="${idx}">
+          <td class="col-num">${idx + 1}</td>
+          <td class="sheet-cell-readonly mono">${escapeHtml(r.Material)}</td>
+          <td class="sheet-cell-readonly">${escapeHtml(r.MaterialName)}</td>
+          <td class="sheet-cell-readonly">${escapeHtml(r.Processes.join(", ") || "-")}</td>
+          <td class="sheet-cell-readonly mono" style="text-align:right;">${r.BomQty.toLocaleString()}</td>
+          <td class="sheet-cell-readonly mono" style="text-align:right;">${r.StockQty.toLocaleString()}</td>
+          <td><input type="number" min="0" step="1" class="sheet-cell-input mono" data-idx="${idx}" value="${r.RequiredQty}" aria-label="${escapeHtml(r.Material)} 필요 수량" style="text-align:right;" /></td>
+          <td class="sheet-cell-readonly mono mr-receipt" style="text-align:right;font-weight:700;"></td>
+          <td class="sheet-cell-readonly mono mr-after" style="text-align:right;"></td>
+        </tr>`).join("")
+    : `<tr><td colspan="9" class="empty-state">선택한 기종의 BOM에 등록된 원자재(ROH)가 없습니다.</td></tr>`;
+  updateReceiptQuantities();
+}
+
+// 입력 중인 칸의 포커스를 유지하도록 계산 결과만 갱신한다.
+function updateReceiptQuantities() {
+  document.querySelectorAll("#mr-sheet-tbody tr[data-idx]").forEach((tr) => {
+    const row = mrRows[Number(tr.dataset.idx)];
+    const qty = receiptQty(row);
+    tr.classList.toggle("row-new", qty > 0);
+    tr.querySelector(".mr-receipt").textContent = qty.toLocaleString();
+    tr.querySelector(".mr-after").textContent = (row.StockQty + qty).toLocaleString();
+  });
+}
+
+async function saveMaterialReceipt() {
+  const management = document.getElementById("mr-mgmt").value;
+  const mode = document.getElementById("mr-mode").value;
+  if (mrRows.some((r) => !Number.isInteger(r.RequiredQty) || r.RequiredQty < 0)) {
+    toast("필요 수량은 0 이상의 정수로 입력하세요.", "error");
+    return;
+  }
+  const targets = mrRows.filter((r) => receiptQty(r) > 0);
+  if (!targets.length) {
+    const hasRequired = mrRows.some((r) => r.RequiredQty > 0);
+    toast(hasRequired ? "재고가 충분하여 입고할 자재가 없습니다." : "수량을 입력하세요.", "info");
+    return;
+  }
+  const total = targets.reduce((sum, r) => sum + receiptQty(r), 0);
+  const modeText = mode === "전체" ? "전체 수량" : "재고와의 차이만";
+  if (!window.confirm(`${mrWarehouseName}에 입고할까요?\n기종 ${management} · ${modeText}\n자재 ${targets.length}종, 총 ${total.toLocaleString()}개`)) return;
+
+  const button = document.getElementById("btn-mr-save");
+  button.disabled = true;
+  try {
+    const res = await api.receiveMaterials({
+      Management: management,
+      Mode: mode,
+      EventUser: document.getElementById("mr-user").value.trim() || "SYSTEM",
+      items: targets.map((r) => ({ Material: r.Material, Qty: r.RequiredQty })),
+    });
+    toast(res.message, "success");
+    document.getElementById("mr-sets").value = ""; // 같은 수량이 다시 입고되지 않게 비운다.
+    await loadReceiptMaterials();
+  } catch (err) {
+    toast(`입고처리 오류: ${err.message}`, "error");
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function bindMaterialReceiptEvents() {
+  const reload = () => loadReceiptMaterials().catch((err) => toast(`조회 오류: ${err.message}`, "error"));
+  document.getElementById("mr-mgmt").addEventListener("change", reload);
+  document.getElementById("btn-mr-search").addEventListener("click", reload);
+  document.getElementById("mr-sets").addEventListener("input", applyReceiptSets);
+  document.getElementById("mr-mode").addEventListener("change", updateReceiptQuantities);
+  document.getElementById("btn-mr-save").addEventListener("click", saveMaterialReceipt);
+  document.getElementById("mr-sheet-tbody").addEventListener("input", (event) => {
+    const row = mrRows[Number(event.target.dataset.idx)];
+    if (!row) return;
+    row.RequiredQty = Number(event.target.value);
+    updateReceiptQuantities();
+  });
+}
+
 /* ---------- 5-2. 자재이동 (dbo.MaterialMove) ---------- */
 let mmRows = [];
 let mmMetaLoaded = false;
@@ -2828,7 +2952,7 @@ function renderMaterialMoveHistory(history) {
         <td class="mono">${escapeHtml(h.Material)}</td>
         <td>${escapeHtml(h.MaterialName)}</td>
         <td class="mono"><strong>${escapeHtml(h.Qty)}</strong></td>
-        <td>${escapeHtml(h.WhereHouseName)} <span class="mono">(${escapeHtml(h.WhereHouse || "-")})</span></td>
+        <td>${h.WhereHouse ? `${escapeHtml(h.WhereHouseName)} <span class="mono">(${escapeHtml(h.WhereHouse)})</span>` : escapeHtml(h.Status)}</td>
         <td>${escapeHtml(h.MoveHouseName)} <span class="mono">(${escapeHtml(h.MoveHouse)})</span></td>
         <td>${escapeHtml(h.EventUser)}</td>
       </tr>`
@@ -4841,6 +4965,7 @@ function bindEvents() {
   materialSheet.bind();
   warehouseSheet.bind();
   machineSheet.bind();
+  bindMaterialReceiptEvents();
   document.getElementById("mm-from-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-to-wh").addEventListener("change", loadMaterialMoveView);
   document.getElementById("mm-mgmt").addEventListener("change", loadMaterialMoveView);

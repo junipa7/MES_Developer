@@ -209,6 +209,9 @@
             <button class="nav-item nav-sub-item" data-view="inventory">
               <span class="nav-dot"></span>창고별 자재재고 (Inventory)
             </button>
+            <button class="nav-item nav-sub-item" data-view="material-receipt">
+              <span class="nav-dot"></span>입고처리
+            </button>
             <button class="nav-item nav-sub-item" data-view="material-move">
               <span class="nav-dot"></span>자재이동 (MaterialMove)
             </button>
@@ -1034,6 +1037,58 @@
                   </tr>
                 </thead>
                 <tbody id="machine-master-sheet-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- 입고처리 (통합창고) -->
+        <section id="view-material-receipt" class="view">
+          <div class="toolbar" style="flex-wrap: wrap;">
+            <div class="filter-group" style="flex-wrap: wrap;">
+              <span>입고 창고 <strong id="mr-warehouse">-</strong></span>
+              <label for="mr-mgmt">기종</label>
+              <select id="mr-mgmt"></select>
+              <label for="mr-sets">수량(대)</label>
+              <input id="mr-sets" type="number" min="0" step="1" placeholder="생산 수량" style="width: 110px;" />
+              <label for="mr-mode">입고 방식</label>
+              <select id="mr-mode">
+                <option value="차이">재고와의 차이만 입고</option>
+                <option value="전체">전체 수량 입고</option>
+              </select>
+              <button type="button" id="btn-mr-search" class="btn btn-secondary">조회</button>
+            </div>
+            <div class="sheet-actions">
+              <label for="mr-user" style="font-size:12px;font-weight:600;color:var(--muted);">작업자</label>
+              <input id="mr-user" type="text" maxlength="50" value="SYSTEM" style="width:96px;" />
+              <button type="button" id="btn-mr-save" class="btn btn-success">저장</button>
+            </div>
+          </div>
+
+          <article class="panel sheet-panel">
+            <div class="panel-header">
+              <h2>BOM 자재별 입고 수량 <span id="mr-row-count" class="count-pill">0건</span></h2>
+              <div class="sheet-actions">
+                <span class="sheet-hint">원자재(ROH)만 표시 · 필요 수량 = BOM 소요량 × 수량이며 자재별로 직접 수정할 수 있습니다</span>
+                <button type="button" class="btn btn-secondary btn-xs" data-goto="material-move-history">이동 이력</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="spreadsheet-table" id="mr-sheet-table">
+                <thead>
+                  <tr>
+                    <th class="col-num">#</th>
+                    <th style="min-width: 130px;">자재코드</th>
+                    <th style="min-width: 180px;">자재명</th>
+                    <th style="min-width: 150px;">투입공정</th>
+                    <th style="width: 110px;">BOM 소요량</th>
+                    <th style="width: 120px;">현재 재고</th>
+                    <th style="width: 140px;">필요 수량 (입력)</th>
+                    <th style="width: 120px;">입고 수량</th>
+                    <th style="width: 120px;">입고 후 재고</th>
+                  </tr>
+                </thead>
+                <tbody id="mr-sheet-tbody"></tbody>
               </table>
             </div>
           </article>
@@ -2030,8 +2085,8 @@
 
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
-  <script src="/static/js/api.js?v=20270102-7"></script>
-  <script src="/static/js/app.js?v=20270102-27"></script>
+  <script src="/static/js/api.js?v=20270102-8"></script>
+  <script src="/static/js/app.js?v=20270102-28"></script>
 </body>
 
 </html>

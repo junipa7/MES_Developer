@@ -53,6 +53,7 @@ from app.schemas.mes_schemas import (
     RoutingSaveRequest,
     MaterialInventorySaveRequest,
     MaterialMoveExecuteRequest,
+    MaterialReceiptRequest,
     ProcessSaveRequest,
     RoutingProcessSaveRequest,
     SpecSaveRequest,
@@ -2351,6 +2352,152 @@ def execute_material_moves(db: Session, payload: MaterialMoveExecuteRequest) -> 
         "failed": len(errors),
         "errors": errors,
         "message": f"자재이동 완료 ({from_wh} → {to_wh}): 성공 {saved}건 / 실패 {len(errors)}건",
+    }
+
+
+# ---------- 입고처리 (통합창고) ----------
+RECEIPT_WAREHOUSE_NAME = "통합창고"
+
+
+def _receipt_warehouse(db: Session) -> WhereHouse:
+    warehouse = (
+        db.query(WhereHouse)
+        .filter(WhereHouse.Name == RECEIPT_WAREHOUSE_NAME)
+        .order_by(WhereHouse.WhereHouse.asc())
+        .first()
+    )
+    if warehouse is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"창고 관리에 이름이 '{RECEIPT_WAREHOUSE_NAME}'인 창고가 없어 입고할 수 없습니다.",
+        )
+    return warehouse
+
+
+def get_receipt_materials(db: Session, management: str) -> dict:
+    """기종 BOM의 원자재(ROH)를 자재별로 합산하고 통합창고의 정상 재고를 함께 반환한다."""
+    warehouse = _receipt_warehouse(db)
+    procs = {p.Process: p.Name for p in db.query(Process).all()}
+    stock = dict(
+        db.query(MaterialInventory.Material, MaterialInventory.Qty)
+        .filter(MaterialInventory.WhereHouse == warehouse.WhereHouse, MaterialInventory.Status == "정상")
+        .all()
+    )
+    rows = (
+        db.query(BillOfMaterial, Material)
+        .join(Material, Material.Material == BillOfMaterial.Material)
+        .filter(BillOfMaterial.Management == management)
+        .order_by(BillOfMaterial.Seq.asc())
+        .all()
+    )
+    items: dict[str, dict] = {}
+    for bom, material in rows:
+        if (material.Type or "").strip().upper() != "ROH":
+            continue
+        # 같은 자재가 여러 공정에 투입되면 소요량을 합쳐야 재고와의 차이를 한 번만 계산한다.
+        item = items.setdefault(material.Material, {
+            "Material": material.Material,
+            "MaterialName": material.Name,
+            "Processes": [],
+            "BomQty": 0,
+            "StockQty": int(stock.get(material.Material, 0)),
+        })
+        item["BomQty"] += bom.Qty
+        process_name = procs.get(bom.Process, str(bom.Process))
+        if bom.Process != 0 and process_name not in item["Processes"]:
+            item["Processes"].append(process_name)
+    return {
+        "WhereHouse": warehouse.WhereHouse,
+        "WhereHouseName": warehouse.Name,
+        "Management": management,
+        "items": list(items.values()),
+    }
+
+
+def receive_materials(db: Session, payload: MaterialReceiptRequest) -> dict:
+    """통합창고에 자재를 입고한다. 한 건이라도 실패하면 전체를 취소한다."""
+    warehouse = _receipt_warehouse(db)
+    user = payload.EventUser.strip() or "SYSTEM"
+    required = {item.Material.strip(): item.Qty for item in payload.items}
+    if len(required) != len(payload.items):
+        raise HTTPException(status_code=400, detail="같은 자재가 중복되어 있습니다.")
+    allowed = {item["Material"] for item in get_receipt_materials(db, payload.Management)["items"]}
+    unknown = [material for material in required if material not in allowed]
+    if unknown:
+        raise HTTPException(
+            status_code=400, detail=f"{payload.Management} BOM의 원자재가 아닙니다: {', '.join(unknown)}"
+        )
+
+    now = current_time(db)
+    received: list[dict] = []
+    try:
+        for material, qty in required.items():
+            # 화면을 연 뒤 재고가 바뀌었을 수 있으므로 저장 시점의 재고를 잠그고 차이를 계산한다.
+            inventory = (
+                db.query(MaterialInventory)
+                .with_hint(MaterialInventory, "WITH (UPDLOCK, HOLDLOCK)", "mssql")
+                .filter(
+                    MaterialInventory.WhereHouse == warehouse.WhereHouse,
+                    MaterialInventory.Material == material,
+                    MaterialInventory.Status == "정상",
+                )
+                .populate_existing()
+                .first()
+            )
+            stock = inventory.Qty if inventory else 0
+            receipt_qty = qty if payload.Mode == "전체" else max(qty - stock, 0)
+            if receipt_qty <= 0:
+                continue
+            if _is_mssql():
+                db.execute(
+                    text("EXEC dbo.MaterialInventory_Create :WhereHouse, :Material, :Status, :Qty, :EventUser"),
+                    {
+                        "WhereHouse": warehouse.WhereHouse,
+                        "Material": material,
+                        "Status": "정상",
+                        "Qty": receipt_qty,
+                        "EventUser": user,
+                    },
+                )
+            else:
+                # SQLite 데모 호환 로직 (dbo.MaterialInventory_Create 동일 규칙)
+                if warehouse.Type != "원자재창고":
+                    raise HTTPException(
+                        status_code=400, detail=f"입고는 원자재창고에서만 가능합니다. [Type = {warehouse.Type}]"
+                    )
+                db.add(MaterialMove(
+                    MoveTime=now, Material=material, Qty=str(receipt_qty), WhereHouse="", Status="입고",
+                    MoveHouse=warehouse.WhereHouse, MoveStatus="정상", EventTime=now, EventUser=user,
+                ))
+                if inventory:
+                    inventory.Qty += receipt_qty
+                    inventory.EventTime = now
+                    inventory.EventUser = user
+                else:
+                    db.add(MaterialInventory(
+                        WhereHouse=warehouse.WhereHouse, Material=material, Status="정상", Qty=receipt_qty,
+                        EventTime=now, EventUser=user,
+                    ))
+            received.append({"Material": material, "Qty": receipt_qty, "StockQty": stock + receipt_qty})
+        db.commit()
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"입고처리를 취소했습니다: {exc}") from exc
+
+    total = sum(row["Qty"] for row in received)
+    return {
+        "ok": True,
+        "WhereHouse": warehouse.WhereHouse,
+        "Management": payload.Management,
+        "received": received,
+        "total": total,
+        "message": (
+            f"{warehouse.Name} 입고 완료: 자재 {len(received)}종, 총 {total:,}개"
+            if received else "재고가 충분하여 입고할 자재가 없습니다."
+        ),
     }
 
 
