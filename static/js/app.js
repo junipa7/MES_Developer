@@ -85,6 +85,8 @@ let lotCreationLots = [];
 let erdData = null;
 let erdZoom = 1;
 let mermaidReady = false;
+let routingFlowRows = null;
+let bomFlowRows = null;
 let erdFieldsExpanded = false;
 
 function escapeHtml(value) {
@@ -387,6 +389,37 @@ function setErdZoom(value) {
   document.getElementById("btn-erd-zoom-reset").textContent = Math.round(cssZoom * 100) + "%";
 }
 
+function themeColor(name) {
+  return getComputedStyle(document.documentElement).getPropertyValue(`--${name}`).trim();
+}
+
+function ensureMermaid() {
+  if (mermaidReady) return;
+  window.mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "strict",
+    theme: "base",
+    themeVariables: {
+      darkMode: document.documentElement.dataset.theme === "dark",
+      background: themeColor("surface"),
+      primaryColor: themeColor("surface-muted"),
+      primaryTextColor: themeColor("text"),
+      primaryBorderColor: themeColor("primary"),
+      secondaryColor: themeColor("surface-hover"),
+      tertiaryColor: themeColor("surface-alt"),
+      tertiaryTextColor: themeColor("text"),
+      tertiaryBorderColor: themeColor("border-strong"),
+      lineColor: themeColor("muted"),
+      textColor: themeColor("text"),
+      edgeLabelBackground: themeColor("surface"),
+      rowOdd: themeColor("surface"),
+      rowEven: themeColor("surface-muted"),
+      fontFamily: "Segoe UI, Malgun Gothic, sans-serif",
+    },
+  });
+  mermaidReady = true;
+}
+
 async function renderErdDiagram() {
   const diagram = document.getElementById("erd-diagram");
   const sourceView = document.getElementById("erd-mermaid-source");
@@ -395,21 +428,7 @@ async function renderErdDiagram() {
     diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다. 네트워크 연결을 확인해 주세요.</div>';
     return;
   }
-  if (!mermaidReady) {
-    window.mermaid.initialize({
-      startOnLoad: false,
-      securityLevel: "strict",
-      theme: "base",
-      themeVariables: {
-        primaryColor: "#eff6ff",
-        primaryTextColor: "#0f172a",
-        primaryBorderColor: "#2563eb",
-        lineColor: "#64748b",
-        fontFamily: "Segoe UI, sans-serif",
-      },
-    });
-    mermaidReady = true;
-  }
+  ensureMermaid();
 
   const query = document.getElementById("erd-search").value.trim().toLowerCase();
   const tableKey = (table) => table.schema + "." + table.name;
@@ -499,6 +518,7 @@ let routingProcessDiagramRevision = 0;
 function renderRoutingProcessDiagram(rows) {
   const diagram = document.getElementById("routing-process-diagram");
   if (!diagram) return;
+  routingFlowRows = rows;
   const snapshot = rows.map((row) => ({ ...row }));
   clearTimeout(routingProcessDiagramTimer);
   routingProcessDiagramTimer = setTimeout(async () => {
@@ -511,21 +531,7 @@ function renderRoutingProcessDiagram(rows) {
       diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다.</div>';
       return;
     }
-    if (!mermaidReady) {
-      window.mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        theme: "base",
-        themeVariables: {
-          primaryColor: "#eff6ff",
-          primaryTextColor: "#0f172a",
-          primaryBorderColor: "#2563eb",
-          lineColor: "#64748b",
-          fontFamily: "Segoe UI, sans-serif",
-        },
-      });
-      mermaidReady = true;
-    }
+    ensureMermaid();
 
     const clean = (value) => String(value ?? "")
       .replace(/[^0-9a-zA-Z가-힣ㄱ-ㅎㅏ-ㅣ ._-]/g, " ")
@@ -535,7 +541,7 @@ function renderRoutingProcessDiagram(rows) {
     const byRoutingNo = new Map(snapshot
       .filter((row) => Number(row.RoutingNo) > 0)
       .map((row, index) => [Number(row.RoutingNo), nodeId(row, snapshot.indexOf(row))]));
-    const lines = ["flowchart LR", "classDef routeNode fill:#eff6ff,stroke:#2563eb,color:#0f172a,stroke-width:1.5px", "classDef routeEdge fill:#ecfdf5,stroke:#059669,color:#065f46"];
+    const lines = ["flowchart LR", `classDef routeNode fill:${themeColor("surface-muted")},stroke:${themeColor("primary")},color:${themeColor("text")},stroke-width:1.5px`, `classDef routeEdge fill:${themeColor("success-soft")},stroke:${themeColor("success")},color:${themeColor("success-text")}`];
     const edges = new Set();
     const externalNodes = new Map();
     snapshot.forEach((row, index) => {
@@ -593,7 +599,7 @@ function renderDailyXAxisChart(target, dates, series, kind, emptyText) {
     series.reduce((sum, item) => sum + (Number(item.data?.[dateIdx]) || 0), 0)
   );
   const maxTotal = Math.max(...totals, 1);
-  const colors = ["#2563eb", "#0f766e", "#d97706", "#9333ea", "#dc2626", "#0891b2", "#4f46e5", "#65a30d", "#c026d3", "#475569"];
+  const colors = Array.from({ length: 10 }, (_, idx) => `var(--chart-${idx + 1})`);
   const getCode = (item) => kind === "management" ? item.management : item.process;
   target.innerHTML = `
     <div class="daily-input-legend">
@@ -821,7 +827,7 @@ async function loadLots() {
             <td class="mono">${escapeHtml(l.Management)}</td>
             <td>${escapeHtml(l.FactoryName)} / ${escapeHtml(l.LineName)}</td>
             <td>${escapeHtml(l.ProcessName)} (${escapeHtml(l.Work)})</td>
-            <td>${l.InputQty} / <span style="color:var(--danger)">${l.DefectQty}</span> / <strong>${l.CurrentQty}</strong></td>
+            <td>${l.InputQty} / <span style="color:var(--danger-text)">${l.DefectQty}</span> / <strong>${l.CurrentQty}</strong></td>
             <td>${badge(l.LotStatus)}</td>
             <td>${actions.join(" ") || "-"}</td>
           </tr>`;
@@ -840,7 +846,7 @@ async function loadProcessResultHistory() {
           <td>${r.Seq}</td>
           <td>${escapeHtml(r.ProcessName)} (${escapeHtml(r.Work)})</td>
           <td class="mono">${escapeHtml(r.Machine)}</td>
-          <td>${r.InputQty} / <span style="color:var(--danger)">${r.DefectQty}</span> / <strong>${r.ResultQty}</strong></td>
+          <td>${r.InputQty} / <span style="color:var(--danger-text)">${r.DefectQty}</span> / <strong>${r.ResultQty}</strong></td>
           <td>${escapeHtml(r.EventUser)}</td>
         </tr>`).join("")
     : `<tr><td colspan="7" class="empty-state">공정실적 이력이 없습니다.</td></tr>`;
@@ -2951,6 +2957,7 @@ let bomFlowRenderRevision = 0;
 function renderBomFlowDiagram(rows) {
   const diagram = document.getElementById("bom-flow-diagram");
   if (!diagram) return;
+  bomFlowRows = rows;
   const snapshot = rows.map((row) => ({ ...row }));
   clearTimeout(bomFlowRenderTimer);
   bomFlowRenderTimer = setTimeout(async () => {
@@ -2963,21 +2970,7 @@ function renderBomFlowDiagram(rows) {
       diagram.innerHTML = '<div class="empty-state">Mermaid 라이브러리를 불러오지 못했습니다.</div>';
       return;
     }
-    if (!mermaidReady) {
-      window.mermaid.initialize({
-        startOnLoad: false,
-        securityLevel: "strict",
-        theme: "base",
-        themeVariables: {
-          primaryColor: "#eff6ff",
-          primaryTextColor: "#0f172a",
-          primaryBorderColor: "#2563eb",
-          lineColor: "#64748b",
-          fontFamily: "Segoe UI, sans-serif",
-        },
-      });
-      mermaidReady = true;
-    }
+    ensureMermaid();
 
     const clean = (value) => String(value ?? "")
       .replace(/[^0-9a-zA-Z가-힣ㄱ-ㅎㅏ-ㅣ ._-]/g, " ")
@@ -2990,7 +2983,7 @@ function renderBomFlowDiagram(rows) {
       grouped.get(management).push(row);
     });
 
-    const lines = ["flowchart LR", "classDef bomProduct fill:#dbeafe,stroke:#1d4ed8,color:#0f172a,stroke-width:2px", "classDef bomMaterial fill:#f8fafc,stroke:#64748b,color:#0f172a"];
+    const lines = ["flowchart LR", `classDef bomProduct fill:${themeColor("primary-tint")},stroke:${themeColor("primary")},color:${themeColor("text")},stroke-width:2px`, `classDef bomMaterial fill:${themeColor("surface-alt")},stroke:${themeColor("muted")},color:${themeColor("text")}`];
     let groupIndex = 0;
     for (const [management, items] of grouped.entries()) {
       groupIndex += 1;
@@ -4173,6 +4166,30 @@ function bindSidebarToggle() {
   });
 }
 
+function bindThemeToggle() {
+  const root = document.documentElement;
+  const button = document.getElementById("btn-theme-toggle");
+  if (!button) return;
+  const updateLabel = () => {
+    const label = root.dataset.theme === "dark" ? "라이트 테마로 전환" : "다크 테마로 전환";
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  };
+  updateLabel();
+  button.addEventListener("click", () => {
+    if (root.dataset.theme === "dark") delete root.dataset.theme;
+    else root.dataset.theme = "dark";
+    updateLabel();
+    try { localStorage.setItem("mes-theme", root.dataset.theme || "light"); } catch (_) { /* Keep current theme for this session. */ }
+
+    // Mermaid SVG에는 색상이 고정되므로 이미 그린 다이어그램은 새 테마로 다시 그린다.
+    mermaidReady = false;
+    if (erdData) renderErdDiagram();
+    if (routingFlowRows) renderRoutingProcessDiagram(routingFlowRows);
+    if (bomFlowRows) renderBomFlowDiagram(bomFlowRows);
+  });
+}
+
 /* ---------- 이벤트 바인딩 ---------- */
 function bindEvents() {
   const content = document.querySelector(".content");
@@ -4182,6 +4199,7 @@ function bindEvents() {
   });
   bindSidebarResize();
   bindSidebarToggle();
+  bindThemeToggle();
   try {
     const savedCollapsedGroups = localStorage.getItem("mes-sidebar-collapsed");
     const collapsedGroups = savedCollapsedGroups === null

@@ -5,21 +5,38 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MESDB Core Framework</title>
-  <link rel="stylesheet" href="/static/css/style.css?v=20270102-9" />
+  <script>
+    // 첫 화면이 그려지기 전에 저장된 테마를 적용해 깜빡임을 막는다.
+    try { if (localStorage.getItem("mes-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) { }
+  </script>
+  <link rel="stylesheet" href="/static/css/style.css?v=20270102-11" />
 </head>
 
 <body>
   <div class="app-shell">
+    <!-- 애플리케이션 헤더 -->
+    <header class="app-header">
+      <button type="button" id="btn-sidebar-toggle" class="icon-btn" aria-controls="sidebar" aria-expanded="true"
+        aria-label="메뉴 숨기기" title="메뉴 숨기기">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 4h16v2H2zM2 9h16v2H2zM2 14h16v2H2z" /></svg>
+      </button>
+      <div class="brand">
+        <strong>MESDB Core</strong>
+        <span>HTML5 · Python · MSSQL</span>
+      </div>
+      <a href="https://github.com/junipa7/MES_Developer" target="_blank" rel="noopener"
+        class="btn btn-secondary btn-sm btn-link">Source Download</a>
+      <div class="app-header-actions">
+        <span id="clock" class="clock"></span>
+        <button type="button" id="btn-theme-toggle" class="icon-btn" aria-label="다크 테마로 전환" title="다크 테마로 전환">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd"
+              d="M10 2a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 2v12a6 6 0 0 0 0-12z" /></svg>
+        </button>
+      </div>
+    </header>
+
     <!-- 좌측 사이드바 -->
     <aside id="sidebar" class="sidebar">
-      <div class="brand">
-        <div class="brand-mark">M</div>
-        <div class="brand-text">
-          <strong>MESDB Core</strong>
-          <span>HTML5 · Python · MSSQL</span>
-        </div>
-      </div>
-
       <nav class="nav-list" aria-label="주요 메뉴" role="tree">
         <div class="nav-group" data-group="status">
           <button type="button" class="nav-group-toggle" aria-expanded="true" aria-controls="nav-children-status"
@@ -216,19 +233,6 @@
 
     <!-- 메인 영역 -->
     <div class="main-area">
-      <header class="topbar">
-        <div class="topbar-title">
-          <button type="button" id="btn-sidebar-toggle" class="sidebar-toggle" aria-controls="sidebar"
-            aria-expanded="true" aria-label="메뉴 숨기기" title="메뉴 숨기기">☰</button>
-          <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
-              가동 현황 요약)</span></h1>
-        </div>
-        <div class="topbar-actions">
-          <span id="clock" class="clock"></span>
-          <button id="btn-refresh" class="btn btn-secondary">새로고침</button>
-        </div>
-      </header>
-
       <!-- 멀티 탭 바 (최대 20개) -->
       <div id="tab-bar" class="tab-bar" aria-label="열린 화면 탭">
         <div id="tab-list" class="tab-list" role="tablist"></div>
@@ -237,6 +241,12 @@
           <button type="button" id="btn-close-all-tabs" class="btn-tab-action" title="모든 탭 닫기">모두 닫기</button>
         </div>
       </div>
+
+      <header class="content-header">
+        <h1><span id="page-title">생산 대시보드</span> <span id="page-subtitle" class="subtitle">(MESDB 투입계획, LOT 공정 진행, 설비
+            가동 현황 요약)</span></h1>
+        <button id="btn-refresh" class="btn btn-secondary">새로고침</button>
+      </header>
 
       <main class="content">
         <div id="no-tabs-state" class="no-tabs-state hidden">
@@ -1657,7 +1667,7 @@
   <script src="https://cdn.jsdelivr.net/npm/mermaid@12/dist/mermaid.min.js"></script>
   <script src="/static/js/logger.js?v=20261230-5"></script>
   <script src="/static/js/api.js?v=20270102-3"></script>
-  <script src="/static/js/app.js?v=20270102-21"></script>
+  <script src="/static/js/app.js?v=20270102-22"></script>
 </body>
 
 </html>
