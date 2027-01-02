@@ -367,7 +367,7 @@ class AutoProduction:
 
     @staticmethod
     def _save_inspection(db: Session, plan: dict) -> None:
-        """검사실적이 없는 사양에 합격(OK) 값을 입력한다. 이미 입력된 검사실적은 바꾸지 않는다."""
+        """검사실적이 없는 사양에 기준값을 그대로 입력해 합격(OK)으로 저장한다. 이미 입력된 검사실적은 바꾸지 않는다."""
         saved = {
             row.Spec for row in
             db.query(SpecResult.Spec).filter(SpecResult.Lot == plan["Lot"], SpecResult.Seq == plan["Seq"])
@@ -429,17 +429,13 @@ def _format_number(number: float) -> str:
 
 
 def passing_value(spec: dict) -> str:
-    """사양 기준(ManagementSpec)을 만족하는 검사 결과값을 만든다."""
+    """합격(OK)으로 저장할 검사 결과값. 사양(ManagementSpec)의 기준값을 그대로 사용한다."""
     value = str(spec["Value"] or "").strip()
-    has_value = bool(value) and value.upper() != "XXX"
-    if spec["SpecType"] == "숫자":
-        low, high = spec["Min"], spec["Max"]
-        if high > low:
-            # 기준의 중앙 부근 값. Min/Max가 소수 3자리이므로 반올림해도 범위를 벗어나지 않는다.
-            return _format_number(low + (high - low) * random.uniform(0.3, 0.7))
-        return value if has_value else _format_number(low)
-    if has_value:
+    if value and value.upper() != "XXX" and value != "선택":
         return value
+    # 기준값이 지정되지 않은 사양은 숫자면 범위의 중앙값, 선택이면 첫 번째 선택값을 쓴다.
+    if spec["SpecType"] == "숫자":
+        return _format_number((spec["Min"] + spec["Max"]) / 2)
     options = [item.strip() for item in str(spec["COMBO"] or "").split(",") if item.strip() and item.strip() != "없음"]
     return options[0] if options else "OK"
 
